@@ -95,7 +95,8 @@ navigation. Row positions used for drag reordering stay outside observable view 
 screen transitions don't rebuild their entire lists, and the panel's shadow updates once its size settles.
 The panel's top edge and every resize step land on whole points, so the panel stays still under the
 menu bar while its height animates. Settings stays mounted after its first visit so returning to it
-reuses its native controls.
+reuses its native controls, and unmounts when the panel closes (a mounted Settings form leaks a little
+memory on every refresh).
 
 ## Platform support
 
