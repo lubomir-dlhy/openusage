@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.20
+
+### Bug Fixes
+- Settings unloads when the panel closes, fixing a slow memory leak (~300 MB after a few days) after any visit to Settings ([#17](https://github.com/lubomir-dlhy/openusage/pull/17), upstream [#1762](https://github.com/robinebers/openusage/pull/1762)) by @lubomir-dlhy
+
+---
+
+### Changelog
+**Full Changelog**: [v0.7.19...v0.7.20](https://github.com/lubomir-dlhy/openusage/compare/v0.7.19...v0.7.20)
+
+- [7100833](https://github.com/lubomir-dlhy/openusage/commit/71008332ca9d4c73bbb5726461404dcce46a540d) fix(dashboard): unmount Settings when the panel closes by @lubomir-dlhy
+
 ## v0.7.19
 
 ### New Features
