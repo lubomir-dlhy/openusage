@@ -34,6 +34,16 @@ final class ReduceAnimationsSettingTests: XCTestCase {
         ))
     }
 
+    func testAHiddenPanelNeverMountsTheScreenTransitionPager() {
+        XCTAssertFalse(DashboardView.screenTransitionIsActive(
+            reduceAnimations: false,
+            panelShown: false,
+            screenSlideID: 2,
+            animatedSlideID: 1,
+            slideProgress: 0
+        ), "closing from Settings must not slide, and so rebuild Settings, in the hidden panel")
+    }
+
     func testSettingsOverlayFollowsItsPagerSlotOrParksOffscreen() {
         let cases: [(pages: [PopoverScreen], offset: CGFloat, expected: CGFloat)] = [
             ([.dashboard, .settings], 0, 320),

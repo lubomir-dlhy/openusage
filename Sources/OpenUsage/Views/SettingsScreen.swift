@@ -32,7 +32,7 @@ struct SettingsScreen: View {
     private enum NotificationsAuthState { case authorized, denied, notDetermined }
     @State private var notificationsAuth: NotificationsAuthState = .authorized
     /// Gates the destructive Reset All Settings action behind a confirmation alert. Settings remains
-    /// mounted after its first visit, so leaving the screen must explicitly dismiss a pending alert.
+    /// mounted until the panel closes, so leaving the screen must explicitly dismiss a pending alert.
     @State private var isPresentingResetConfirm = false
     /// Remounts `ShortcutRecorderField` after a reset. The field seeds its chip from the
     /// KeyboardShortcuts store only on appear (the store isn't observable), so without a fresh

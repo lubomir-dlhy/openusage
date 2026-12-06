@@ -47,7 +47,7 @@ struct DashboardView: View {
     /// Reset to the top whenever the popover closes, so it never reopens mid-scroll.
     @State private var dashboardScrollPosition = ScrollPosition(edge: .top)
     /// Settings is expensive to mount because each menu picker creates an `NSPopUpButton`. Keep its
-    /// view tree alive after the first visit so later screen switches don't rebuild those controls.
+    /// view tree alive until the panel closes so later screen switches don't rebuild those controls.
     @State private var hasVisitedSettings = false
     /// Drives the macOS-native confirmation sheet for the Customize "reset all" button. The alert
     /// attaches to this panel as a sheet (see `StatusItemController`'s attached-sheet guard), so a
@@ -181,6 +181,12 @@ struct DashboardView: View {
             // page offset so the screens slide between modes on one spring.
             .onChange(of: layout.screenSlideID) { _, id in
                 guard id != 0 else { return }
+                if !transparency.popoverShown {
+                    // Closing resets the screen; sliding in the hidden panel would rebuild an unmounted Settings.
+                    animatedSlideID = id
+                    slideProgress = 1
+                    return
+                }
                 if reduceAnimations {
                     // Snap as one structural update. Mounting the normal two-page pager for even one
                     // frame would pair the destination header with the outgoing screen; scheduling the
@@ -263,6 +269,8 @@ struct DashboardView: View {
         HoverTooltips.dismissAll()
         HoverPopoverState.dismissAll()
         if layout.screen != .dashboard { layout.screen = .dashboard }
+        // A mounted grouped Form leaks a SwiftUI observation on every refresh: https://github.com/robinebers/openusage/issues/1745
+        hasVisitedSettings = false
         reorderLift = nil
         layout.cancelDrag()
         // A "Copied to clipboard" pill mid-countdown would otherwise reappear stale on the next open,
@@ -293,7 +301,7 @@ struct DashboardView: View {
     /// A pure offset never touches opacity, so the glass keeps sampling the live popover backdrop. The
     /// pages are a `ForEach` keyed by screen, so the incoming page keeps its identity (and scroll
     /// position) when the slide collapses back to one page. Settings lives in a sibling overlay after
-    /// its first visit so its expensive native controls survive navigation; an empty pager slot keeps
+    /// its first visit until the panel closes, so its expensive native controls survive navigation; an empty pager slot keeps
     /// its slide geometry unchanged. `.animation(nil, value:)` stops the
     /// one-frame structural re-layout at the start of a switch from inheriting the footer buttons'
     /// mode-switch animation — only `slideProgress` animates the offset.
@@ -369,6 +377,7 @@ struct DashboardView: View {
     private var isSliding: Bool {
         Self.screenTransitionIsActive(
             reduceAnimations: reduceAnimations,
+            panelShown: transparency.popoverShown,
             screenSlideID: layout.screenSlideID,
             animatedSlideID: animatedSlideID,
             slideProgress: slideProgress
@@ -379,11 +388,13 @@ struct DashboardView: View {
     /// content must replace the old screen atomically instead of exposing the pager's setup frame.
     static func screenTransitionIsActive(
         reduceAnimations: Bool,
+        panelShown: Bool = true,
         screenSlideID: Int,
         animatedSlideID: Int,
         slideProgress: CGFloat
     ) -> Bool {
         !reduceAnimations
+            && panelShown
             && screenSlideID != 0
             && (screenSlideID != animatedSlideID || slideProgress < 1)
     }
