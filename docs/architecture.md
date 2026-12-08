@@ -9,7 +9,7 @@ OpenUsage is a SwiftPM package with a shared module and two thin executables —
 The main executable is a menu-bar app: a SwiftUI interface hosted inside an AppKit status item and panel.
 The code is grouped by role:
 
-- `App/` — startup and the AppKit bridge (status item, panel, the app entry point).
+- `App/` — startup and the AppKit bridge (status item, panel, the app entry point). The panel restores its window level after AppKit orders it front, so it stays above other apps.
 - `Models/` — the small value types the rest of the app speaks in (`MetricLine`, `WidgetData`, descriptors).
 - `Providers/` — one folder per provider (Claude, Codex, Cursor, Devin, Grok, OpenCode, …).
 - `Stores/` — the mutable state the UI observes.
