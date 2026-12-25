@@ -3,7 +3,6 @@ import Foundation
 
 @MainActor
 final class ClaudeProvider: ProviderRuntime {
-    let account: ProviderAccount
     /// The default card's identity. Extra account cards inject their own `Provider` with an
     /// `@`-suffixed id and an account-derived display name; everything else about the runtime is
     /// identical.
@@ -65,6 +64,7 @@ final class ClaudeProvider: ProviderRuntime {
 
     init(
         account: ProviderAccount = .makeDefault(providerID: "claude"),
+        provider: Provider? = nil,
         authStore: ClaudeAuthStore? = nil,
         usageClient: ClaudeUsageClient = ClaudeUsageClient(),
         logUsageScanner: ClaudeLogUsageScanner? = nil,
@@ -72,8 +72,7 @@ final class ClaudeProvider: ProviderRuntime {
         now: @escaping @Sendable () -> Date = Date.init,
         pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() }
     ) {
-        self.account = account
-        self.provider = Provider(
+        self.provider = provider ?? Provider(
             id: account.id,
             displayName: account.displayName(providerDisplayName: "Claude"),
             icon: account.iconFileName.map(IconSource.customFile) ?? .providerMark("claude"),
@@ -90,34 +89,6 @@ final class ClaudeProvider: ProviderRuntime {
         // Production: pin the log scanner to this account's config dir so its spend tiles read only
         // that profile's session logs. Tests inject a scanner directly.
         self.logUsageScanner = logUsageScanner ?? ClaudeLogUsageScanner(configDir: account.configDir)
-        self.allowsUnattributedPiUsage = allowsUnattributedPiUsage
-        self.now = now
-        self.pricing = pricing
-    }
-
-    /// Builds an identity-discovered account card whose provider metadata, credential scope, and log
-    /// roots were already resolved by `ProviderAccountAssembly` / `ProviderCatalog`.
-    init(
-        provider: Provider,
-        authStore: ClaudeAuthStore,
-        usageClient: ClaudeUsageClient = ClaudeUsageClient(),
-        logUsageScanner: ClaudeLogUsageScanner,
-        allowsUnattributedPiUsage: Bool = true,
-        now: @escaping @Sendable () -> Date = Date.init,
-        pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() }
-    ) {
-        self.account = ProviderAccount(
-            id: provider.id,
-            providerID: "claude",
-            label: nil,
-            configDir: nil,
-            iconFileName: nil,
-            colorHex: provider.tintHex
-        )
-        self.provider = provider
-        self.authStore = authStore
-        self.usageClient = usageClient
-        self.logUsageScanner = logUsageScanner
         self.allowsUnattributedPiUsage = allowsUnattributedPiUsage
         self.now = now
         self.pricing = pricing

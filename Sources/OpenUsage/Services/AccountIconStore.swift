@@ -27,7 +27,6 @@ enum AccountIconStore {
         let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
         let fileName = "\(sanitize(accountID)).\(ext)"
         let dest = directory.appendingPathComponent(fileName)
-        try? FileManager.default.removeItem(at: dest)
         try FileManager.default.copyItem(at: sourceURL, to: dest)
         cache[fileName] = nil
         return fileName

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import OpenUsage
 
-/// Phase 1: each account reads its OWN credential source (config dir), and the Claude/Codex providers are
+/// Each account reads its OWN credential source (config dir), and the Claude/Codex providers are
 /// account-aware (id, display name, descriptor ids, and auth config dir all reflect the account).
 @MainActor
 struct ProviderAccountIsolationTests {
@@ -50,7 +50,6 @@ struct ProviderAccountIsolationTests {
     @Test func claudeProviderReflectsAccount() {
         let work = ProviderAccount(id: "claude#1", providerID: "claude", label: "Work", configDir: "/w", iconFileName: nil)
         let provider = ClaudeProvider(account: work)
-        #expect(provider.account.id == "claude#1")
         #expect(provider.provider.id == "claude#1")
         #expect(provider.provider.displayName == "Claude · Work")
         #expect(provider.authStore.configDirOverride == "/w")
@@ -74,13 +73,7 @@ struct ProviderAccountIsolationTests {
         #expect(provider.widgetDescriptors.contains { $0.id == "codex#1.session" })
     }
 
-    @Test func providerWithoutMultiAccountSynthesizesDefaultAccount() {
-        let provider = CursorProvider()
-        #expect(provider.account.id == provider.provider.id)
-        #expect(provider.account.isDefault)
-    }
-
-    // MARK: Phase 2 — registry keeps multiple accounts of one provider distinct
+    // MARK: Registry keeps multiple accounts of one provider distinct
 
     @Test func registryKeepsAccountsDistinct() {
         let def = ClaudeProvider()

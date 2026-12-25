@@ -158,42 +158,6 @@ enum ClaudeUsageMapper {
         return "\(base) \(tier[match])"
     }
 
-    /// Claude Code stores plan metadata beside its OAuth tokens, but that metadata can remain stale after
-    /// a subscription change. The live profile endpoint is authoritative for the current plan and tier.
-    static func mapProfileResponse(_ response: HTTPResponse, fallback: ClaudeOAuth) throws -> String? {
-        try ProviderAuthRetry.requireSuccess(
-            response,
-            authExpired: ClaudeAuthError.tokenExpired,
-            requestFailed: { ClaudeUsageError.requestFailed($0) }
-        )
-
-        let profile = try JSONDecoder().decode(ClaudeProfileResponse.self, from: response.body)
-        guard let liveSubscriptionType = profileSubscriptionType(profile) else {
-            return formatPlan(
-                subscriptionType: fallback.subscriptionType,
-                rateLimitTier: fallback.rateLimitTier
-            )
-        }
-        return formatPlan(
-            subscriptionType: liveSubscriptionType,
-            rateLimitTier: profile.organization?.rateLimitTier
-        )
-    }
-
-    private static func profileSubscriptionType(_ profile: ClaudeProfileResponse) -> String? {
-        if profile.account?.hasClaudeMax == true { return "max" }
-        if profile.account?.hasClaudePro == true { return "pro" }
-
-        switch profile.organization?.organizationType?.lowercased() {
-        case "claude_max", "max": return "max"
-        case "claude_ultra", "ultra": return "ultra"
-        case "claude_pro", "pro": return "pro"
-        case "claude_team", "team": return "team"
-        case "claude_enterprise", "enterprise": return "enterprise"
-        default: return nil
-        }
-    }
-
     /// Plan label from the live profile, formatted like the stored one so the badge reads the same either
     /// way. `organization_type` arrives as `claude_max` / `claude_pro`; the `claude_` prefix is dropped so it
     /// title-cases to "Max" / "Pro". Fields the profile omits fall back to the stored login so a partial

@@ -222,7 +222,6 @@ struct ProviderAccountAssembly {
         // card; a second directory for the default identity is only an extra local log root.
         var foundConfigAccounts: [(
             identityKey: String,
-            label: String?,
             dirs: [ClaudeConfigDirDiscovery.Finding]
         )] = []
         var defaultClaudeExtraLogRoots: [URL] = []
@@ -263,7 +262,7 @@ struct ProviderAccountAssembly {
                             label: findings.first?.label,
                             sources: sources
                         ))
-                        foundConfigAccounts.append((identityKey, findings.first?.label, findings))
+                        foundConfigAccounts.append((identityKey, findings))
                     }
                 }
             }

@@ -2,7 +2,6 @@ import Foundation
 
 @MainActor
 final class CodexProvider: ProviderRuntime {
-    let account: ProviderAccount
     static func makeProvider(id: String = "codex", displayName: String = "Codex") -> Provider {
         Provider(id: id, displayName: displayName, icon: .providerMark("codex"), links: [
             .init(label: "Status", url: "https://status.openai.com/"),
@@ -39,7 +38,6 @@ final class CodexProvider: ProviderRuntime {
         pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() },
         fallbackModel: @escaping @MainActor () -> String? = { CodexFallbackModelSetting.current() }
     ) {
-        self.account = account
         self.localHistoryWait = localHistoryWait
         self.provider = provider ?? Provider(
             id: account.id,
