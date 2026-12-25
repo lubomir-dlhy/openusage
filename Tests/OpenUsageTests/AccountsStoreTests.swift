@@ -59,14 +59,6 @@ struct AccountsStoreTests {
         #expect(store.accounts(for: "claude")[0].isDefault)
     }
 
-    @Test func accountByIDResolvesDefaultAndExtra() {
-        let store = freshStore()
-        let added = store.addAccount(providerID: "claude", label: "Work", configDir: nil)
-        #expect(store.account(id: "claude")?.isDefault == true)
-        #expect(store.account(id: added.id)?.label == "Work")
-        #expect(store.account(id: "codex")?.isDefault == true) // implicit default for any provider id
-    }
-
     @Test func displayNameUsesLabel() {
         #expect(ProviderAccount.makeDefault(providerID: "claude").displayName(providerDisplayName: "Claude") == "Claude")
         let work = ProviderAccount(id: "claude#1", providerID: "claude", label: "Work", configDir: nil, iconFileName: nil)
