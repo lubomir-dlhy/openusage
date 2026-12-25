@@ -1,6 +1,6 @@
 # Dashboard
 
-The popover that opens from the menu bar icon. Providers are sections; each section shows the metrics you've enabled.
+The popover that opens from the menu bar icon, above the current app's windows. Providers are sections; each section shows the metrics you've enabled.
 
 ## First launch
 
