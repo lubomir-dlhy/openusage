@@ -85,7 +85,9 @@ struct DashboardView: View {
             // `.animation(nil, value: layout.screenSlideID)`, so the height rides the active spring (the
             // slide's, during a switch) instead of being snapped.
             .drivesPanelHeight(animatedHeight)
-            .overlay(alignment: .topLeading) { ReorderLiftOverlay(state: reorder) }
+            .overlay(alignment: .topLeading) {
+                ReorderLiftOverlay(state: reorder)
+            }
             .coordinateSpace(name: Self.reorderSpace)
             .background(
                 // Esc backs out of Customize / Settings first; only from the dashboard does it close
