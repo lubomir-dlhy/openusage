@@ -7,6 +7,10 @@
 - The Dashboard and Settings footer shows `Next update in Nm`. **Clicking it (or pressing ⌘R while that footer is present)** refreshes immediately, skipping the cache.
 - The one-shot `openusage` command reuses this same persisted cache for five minutes, refreshes missing or stale entries without starting the app, and exits. `openusage --force` runs the same forced provider refresh as ⌘R regardless of cache age.
 - While a provider is fetching, a small spinner appears next to its name (and one shows in the footer beside the countdown), so you can tell a refresh is in flight rather than wondering if the numbers are stale.
+- For Claude, Codex, Cursor, Grok, OpenRouter, and Z.ai, the main meters update as soon as the provider
+  answers with them, while slower extras (plan, resets, credits, local spend) are still loading. Until
+  then the other rows keep their last values and the spinner keeps turning. Only the finished refresh is
+  cached, synced, used for alerts, or served by the local API; if it fails, the last good values return.
 - With [iCloud Sync](icloud-sync.md) on, a refresh batch writes one machine-history file after the whole
   batch finishes. Manual provider refreshes write after that provider finishes, and adjacent changes are
   debounced into one write.
