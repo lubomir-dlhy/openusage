@@ -15,7 +15,7 @@ struct WidgetGroupedListView: View {
     @Environment(WidgetDataStore.self) var dataStore
     @Environment(\.colorScheme) private var colorScheme
     let reorderSpaceName: String
-    @Binding var reorderLift: ReorderLift?
+    let reorder: ReorderState
 
     @State private var frameStore = ReorderFrameStore()
     @State var activeProviderID: String?
@@ -344,7 +344,7 @@ struct WidgetGroupedListView: View {
             coordinateSpaceName: reorderSpaceName,
             frameStore: frameStore,
             active: $activeProviderID,
-            lift: $reorderLift,
+            state: reorder,
             makeLift: { makeProviderLift(for: group, value: $0) },
             orderedIDs: { layout.displayGroups.map(\.provider.id) },
             reorder: { layout.reorderProvider(dragged: group.provider.id, target: $0) }
@@ -357,7 +357,7 @@ struct WidgetGroupedListView: View {
             coordinateSpaceName: reorderSpaceName,
             frameStore: frameStore,
             active: $activeMetricID,
-            lift: $reorderLift,
+            state: reorder,
             makeLift: { makeMetricLift(for: descriptor, value: $0) },
             orderedIDs: { metricTargetIDs(for: providerID) },
             reorder: { target in

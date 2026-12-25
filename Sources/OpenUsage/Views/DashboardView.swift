@@ -23,7 +23,7 @@ struct DashboardView: View {
     @Environment(PopoverTransparencyStore.self) private var transparency
     @Environment(UpdaterController.self) private var updater
     @Environment(\.reduceAnimations) private var reduceAnimations
-    @State private var reorderLift: ReorderLift?
+    @State private var reorder = ReorderState()
     /// The panel height SwiftUI drives — the single animation clock. `PanelHeightModifier` follows it
     /// frame-by-frame onto the AppKit panel, so the window resize rides the same spring as the screen
     /// slide (no second AppKit animation to fight). 0 means "not established yet": the panel keeps the
@@ -86,9 +86,7 @@ struct DashboardView: View {
             // slide's, during a switch) instead of being snapped.
             .drivesPanelHeight(animatedHeight)
             .overlay(alignment: .topLeading) {
-                if let reorderLift {
-                    ReorderLiftPreview(lift: reorderLift)
-                }
+                ReorderLiftOverlay(state: reorder)
             }
             .coordinateSpace(name: Self.reorderSpace)
             .background(
@@ -163,7 +161,7 @@ struct DashboardView: View {
             // `onEnded` never fires — clear the lift here or its overlay survives onto the new
             // screen.
             .onChange(of: layout.screen) { _, screen in
-                reorderLift = nil
+                reorder.lift = nil
                 layout.cancelDrag()
                 if screen == .settings { hasVisitedSettings = true }
             }
@@ -271,7 +269,7 @@ struct DashboardView: View {
         if layout.screen != .dashboard { layout.screen = .dashboard }
         // A mounted grouped Form leaks a SwiftUI observation on every refresh: https://github.com/robinebers/openusage/issues/1745
         hasVisitedSettings = false
-        reorderLift = nil
+        reorder.lift = nil
         layout.cancelDrag()
         // A "Copied to clipboard" pill mid-countdown would otherwise reappear stale on the next open,
         // since the layout store survives the popover and only the timer clears it.
@@ -478,13 +476,13 @@ struct DashboardView: View {
                 reorderSpaceName: Self.reorderSpace,
                 horizontalPadding: Self.outerPadding,
                 bottomGap: Self.contentBottomGap,
-                reorderLift: $reorderLift,
+                reorder: reorder,
                 scrollPosition: $dashboardScrollPosition
             )
         case .customize:
             CustomizeView(
                 reorderSpaceName: Self.reorderSpace,
-                reorderLift: $reorderLift
+                reorder: reorder
             )
         case .settings:
             SettingsScreen()
