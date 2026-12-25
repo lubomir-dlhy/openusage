@@ -53,7 +53,7 @@ struct WidgetRowView: View {
         // ticks while the popover is actually visible. Rows without a reset date are static.
         Group {
             if data.resetsAt != nil || !data.expiriesAt.isEmpty {
-                TimelineView(.periodic(from: .now, by: 30)) { _ in
+                PopoverClock(interval: 30) { _ in
                     rowContent
                 }
             } else {

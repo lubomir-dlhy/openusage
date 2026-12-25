@@ -29,8 +29,14 @@ extension WidgetGroupedListView {
     }
 
     func accountsSection(family: String, groups: [ProviderGroup]) -> some View {
+        RefreshingScope { accountsSection(family: family, groups: groups, refreshing: $0) }
+    }
+
+    private func accountsSection(
+        family: String, groups: [ProviderGroup], refreshing: Set<String>
+    ) -> some View {
         let familyName = family.capitalized
-        let rows = groups.map { accountRow($0, familyName: familyName) }
+        let rows = groups.map { accountRow($0, familyName: familyName, refreshing: refreshing) }
         return AccountTableCard(
             familyName: familyName,
             icon: groups[0].provider.icon,
@@ -58,7 +64,7 @@ extension WidgetGroupedListView {
         )
     }
 
-    private func accountRow(_ group: ProviderGroup, familyName: String) -> AccountTableRow {
+    private func accountRow(_ group: ProviderGroup, familyName: String, refreshing: Set<String>) -> AccountTableRow {
         let id = group.provider.id
         let record = container.accounts.records.first { $0.id == id }
         let displayName = container.displayName(for: group.provider)
@@ -86,7 +92,7 @@ extension WidgetGroupedListView {
             entries: entries,
             notice: dataStore.headerNotice(for: id),
             staleness: dataStore.stalenessHint(for: id),
-            refreshing: dataStore.refreshingProviderIDs.contains(id),
+            refreshing: refreshing.contains(id),
             isExpanded: expandedAccountRows.contains(id)
         )
     }

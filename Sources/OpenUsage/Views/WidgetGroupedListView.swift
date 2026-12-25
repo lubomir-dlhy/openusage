@@ -75,11 +75,15 @@ struct WidgetGroupedListView: View {
     }
 
     private func header(_ group: ProviderGroup) -> some View {
+        RefreshingScope { header(group, refreshing: $0.contains(group.provider.id)) }
+    }
+
+    private func header(_ group: ProviderGroup, refreshing: Bool) -> some View {
         ProviderSectionHeader(
             provider: group.provider,
             plan: dataStore.plan(for: group.provider.id),
             warning: dataStore.headerNotice(for: group.provider.id),
-            refreshing: dataStore.refreshingProviderIDs.contains(group.provider.id),
+            refreshing: refreshing,
             staleness: dataStore.stalenessHint(for: group.provider.id),
             onCopyScreenshot: { shareCard(group) }
         )
