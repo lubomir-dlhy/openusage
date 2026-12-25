@@ -9,7 +9,9 @@ enum ProviderCatalog {
     /// Claude card, with credentials and usage logs pinned to exactly its own config dir. The empty
     /// default keeps the historical single-card set for focused tests and callers that intentionally
     /// skip the account pass.
+    /// The fork's user-configured accounts follow their family's default card, before discovered Claude cards.
     static func make(
+        accounts: AccountsStore? = nil,
         defaults: UserDefaults = .standard,
         claudeCards: [ClaudeAccountCard] = [],
         defaultClaudeExtraLogRoots: [URL] = [],
@@ -18,32 +20,7 @@ enum ProviderCatalog {
         claudeIdentityKeys: [String: String] = [:],
         configDirIdentityKey: (String) -> String? = ProviderCatalog.claudeIdentityKey(inConfigDir:)
     ) -> [ProviderRuntime] {
-        make(
-            accounts: AccountsStore(defaults: defaults),
-            defaults: defaults,
-            claudeCards: claudeCards,
-            defaultClaudeExtraLogRoots: defaultClaudeExtraLogRoots,
-            defaultClaudeConfigDirs: defaultClaudeConfigDirs,
-            codex: codex,
-            claudeIdentityKeys: claudeIdentityKeys,
-            configDirIdentityKey: configDirIdentityKey
-        )
-    }
-
-    /// Default provider order (see AGENTS.md "## Providers"): the three established providers first,
-    /// then every other provider alphabetically by display name. The fork's user-configured Claude and
-    /// Codex accounts remain grouped after their default card; identity-discovered Claude cards follow
-    /// the manually configured Claude cards.
-    static func make(
-        accounts: AccountsStore,
-        defaults: UserDefaults = .standard,
-        claudeCards: [ClaudeAccountCard] = [],
-        defaultClaudeExtraLogRoots: [URL] = [],
-        defaultClaudeConfigDirs: [String] = [],
-        codex: CodexAccountDiscovery = CodexAccountDiscovery(),
-        claudeIdentityKeys: [String: String] = [:],
-        configDirIdentityKey: (String) -> String? = ProviderCatalog.claudeIdentityKey(inConfigDir:)
-    ) -> [ProviderRuntime] {
+        let accounts = accounts ?? AccountsStore(defaults: defaults)
         // Default provider order (see AGENTS.md "## Providers"): the three established providers first,
         // then every other provider alphabetically by display name. Account cards slot in right after
         // their family's default card.
