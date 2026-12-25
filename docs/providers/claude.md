@@ -141,8 +141,10 @@ also count on the current account's card.
 Subagent logs inherit their parent session's ownership, even when that parent is older than the
 spend window. Sessions with conflicting account or organization records are excluded. OpenUsage
 checks each parent once per refresh and reuses unchanged ownership results, including conflicts,
-across refreshes. Failed reads are retried on the next refresh, and large ownership scans stop
-when the refresh is cancelled.
+across refreshes. Sessions last changed before the spend window are skipped, except parents of recent
+subagents and, when a card has no recent sessions, as many as it takes to tell an idle account from
+one with no logs. Failed reads are retried when that session is needed again, and large ownership
+scans stop when the refresh is cancelled.
 
 Claude subagents, including agents nested inside workflows, inherit their parent session's account.
 Their usage appears while they run and is included in the same spend tiles. Existing workflow logs

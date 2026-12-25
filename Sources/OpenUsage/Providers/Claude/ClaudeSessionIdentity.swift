@@ -6,8 +6,9 @@ enum ClaudeSessionIdentity: Equatable, Sendable {
     case unattributed
     case conflicted
 
-    /// Search bounded byte ranges instead of materializing an array of every line. Even a huge
-    /// single record checks cancellation each megabyte; complete records still cross chunk edges.
+    /// Search for the owner field in bounded byte ranges and decode only the records naming it. Even a
+    /// huge single record checks cancellation each megabyte. The whole file is always searched, because
+    /// a later record can contradict an earlier owner.
     static func parse(
         _ data: Data,
         isCancelled: () -> Bool = { Task.isCancelled }
@@ -16,30 +17,31 @@ enum ClaudeSessionIdentity: Equatable, Sendable {
         let marker = Data(#""ownerOrganizationUuid""#.utf8)
         var owner: String?
         var account: String?
-        var lineStart = data.startIndex
-        var cursor = lineStart
+        var cursor = data.startIndex
         while cursor < data.endIndex {
             guard !isCancelled() else { return nil }
             let chunkEnd = min(cursor + 1_048_576, data.endIndex)
-            while cursor < chunkEnd {
-                let separator = data.range(of: newline, in: cursor..<chunkEnd)
-                let end = separator?.lowerBound ?? chunkEnd
-                cursor = separator?.upperBound ?? chunkEnd
-                guard separator != nil || end == data.endIndex else { continue }
-                let line = data[lineStart..<end]
-                lineStart = cursor
-                guard line.range(of: marker) != nil,
-                      let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                      let value = object["ownerOrganizationUuid"] as? String, !value.isEmpty
-                else { continue }
+            // Reach past the edge so a marker split across two ranges is still found.
+            let searchEnd = min(chunkEnd + marker.count - 1, data.endIndex)
+            guard let hit = data.range(of: marker, in: cursor..<searchEnd) else {
+                cursor = chunkEnd
+                continue
+            }
+            let lineStart = data.range(
+                of: newline, options: .backwards, in: data.startIndex..<hit.lowerBound
+            )?.upperBound ?? data.startIndex
+            let lineEnd = data.range(of: newline, in: hit.upperBound..<data.endIndex)?.lowerBound ?? data.endIndex
+            cursor = lineEnd
+            guard let object = try? JSONSerialization.jsonObject(with: data[lineStart..<lineEnd]) as? [String: Any],
+                  let value = object["ownerOrganizationUuid"] as? String, !value.isEmpty
+            else { continue }
+            let candidate = value.lowercased()
+            if let owner, owner != candidate { return .conflicted }
+            owner = candidate
+            if let value = object["ownerAccountUuid"] as? String, !value.isEmpty {
                 let candidate = value.lowercased()
-                if let owner, owner != candidate { return .conflicted }
-                owner = candidate
-                if let value = object["ownerAccountUuid"] as? String, !value.isEmpty {
-                    let candidate = value.lowercased()
-                    if let account, account != candidate { return .conflicted }
-                    account = candidate
-                }
+                if let account, account != candidate { return .conflicted }
+                account = candidate
             }
         }
         guard !isCancelled() else { return nil }
