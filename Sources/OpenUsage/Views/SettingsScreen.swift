@@ -593,10 +593,12 @@ struct SettingsScreen: View {
                     Image(systemName: "pencil")
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Edit Account")
                 Button { deleteAccount(account) } label: {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Delete Account")
             }
             Toggle("", isOn: Binding(
                 get: { container.enablement.isEnabled(account.id) },

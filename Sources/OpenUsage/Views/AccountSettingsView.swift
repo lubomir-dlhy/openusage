@@ -21,8 +21,10 @@ struct AccountSettingsView: View {
     @State private var clearIcon: Bool
 
     /// Preset chart tints offered as swatches (system accent hues); "Automatic" clears the override.
-    private static let colorPresets: [String] = [
-        "DE7356", "FF9F0A", "FFD60A", "34C759", "30B0C7", "0A84FF", "5856D6", "A855F7", "FF2D55", "A2845E"
+    private static let colorPresets: [(hex: String, name: String)] = [
+        ("DE7356", "Terracotta"), ("FF9F0A", "Orange"), ("FFD60A", "Yellow"), ("34C759", "Green"),
+        ("30B0C7", "Teal"), ("0A84FF", "Blue"), ("5856D6", "Indigo"), ("A855F7", "Purple"),
+        ("FF2D55", "Pink"), ("A2845E", "Brown")
     ]
 
     init(
@@ -57,17 +59,16 @@ struct AccountSettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Config Directory").font(.caption).foregroundStyle(.secondary)
+                Text("Config Folder").font(.caption).foregroundStyle(.secondary)
+                    .hoverTooltip("Sets \(envVarName) for this account.")
                 HStack(spacing: 8) {
                     Text(configDir.isEmpty ? "Default location" : configDir)
                         .lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(configDir.isEmpty ? Color.secondary : Color.primary)
                     Spacer(minLength: 8)
-                    if !configDir.isEmpty { Button("Clear") { configDir = "" }.buttonStyle(.link) }
+                    if !configDir.isEmpty { Button("Use Default") { configDir = "" } }
                     Button("Choose…") { chooseFolder() }
                 }
-                Text("Sets \(envVarName) for this account. Tip: press ⌘⇧. in the dialog to show hidden folders.")
-                    .font(.caption2).foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -75,24 +76,20 @@ struct AccountSettingsView: View {
                 HStack(spacing: 10) {
                     iconPreview.frame(width: 22, height: 22)
                     Spacer(minLength: 8)
+                    if hasCustomIcon { Button("Use Default") { pickedIconURL = nil; clearIcon = true } }
                     Button("Choose…") { chooseIcon() }
-                    Button("Default") { pickedIconURL = nil; clearIcon = true }
                 }
-                Text("PNG recommended; rendered monochrome in the menu bar.")
-                    .font(.caption2).foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Chart Color").font(.caption).foregroundStyle(.secondary)
+                Text("Total Spend Color").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     // "Automatic": the provider's brand color / stable fallback hue.
-                    swatch(hex: nil)
-                    ForEach(Self.colorPresets, id: \.self) { preset in
-                        swatch(hex: preset)
+                    swatch(hex: nil, name: "Automatic")
+                    ForEach(Self.colorPresets, id: \.hex) { preset in
+                        swatch(hex: preset.hex, name: preset.name)
                     }
                 }
-                Text("Used for this account in the Total Spend chart.")
-                    .font(.caption2).foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 0)
@@ -100,19 +97,19 @@ struct AccountSettingsView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { onCancel() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(existing == nil ? "Add Account" : "Save") {
                     onSave(trimmedOrNil(label), trimmedOrNil(configDir), colorHex, pickedIconURL, clearIcon)
                 }
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-        .frame(width: 400, height: 390)
+        .frame(width: 400, height: 332)
     }
 
     /// One selectable color swatch; `nil` is the "Automatic" slot showing the account's current
     /// automatic tint with a slash to read as "no override".
-    private func swatch(hex: String?) -> some View {
+    private func swatch(hex: String?, name: String) -> some View {
         let isSelected = colorHex == hex
         let fill = hex.flatMap(TotalSpendPalette.parseHex)
             ?? TotalSpendPalette.color(for: existing?.id ?? providerID)
@@ -133,7 +130,12 @@ struct AccountSettingsView: View {
             .frame(width: 26, height: 26)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(hex == nil ? "Automatic color" : "Color \(hex!)")
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var hasCustomIcon: Bool {
+        pickedIconURL != nil || (!clearIcon && existing?.iconFileName != nil)
     }
 
     @ViewBuilder private var iconPreview: some View {
@@ -157,7 +159,7 @@ struct AccountSettingsView: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
-        panel.message = "Select the \(providerDisplayName) config directory"
+        panel.message = "Select the \(providerDisplayName) config folder"
         panel.prompt = "Choose"
         // Suspend the menu-bar panel's outside-click dismissal so it stays open behind the picker.
         let response = MenuBarPopover.withDismissalSuspended { panel.runModal() }
@@ -170,7 +172,7 @@ struct AccountSettingsView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.png, .jpeg, .tiff, .gif, .bmp, .heic]
-        panel.message = "Choose an icon image (PNG recommended)"
+        panel.message = "Choose a PNG image. The menu bar shows it in one color."
         panel.prompt = "Choose"
         // Suspend the menu-bar panel's outside-click dismissal so it stays open behind the picker.
         let response = MenuBarPopover.withDismissalSuspended { panel.runModal() }
