@@ -21,6 +21,9 @@ final class CopilotProvider: ProviderRuntime {
     let orgBillingClient: CopilotOrgBillingClient
     let defaults: UserDefaults
     let now: @Sendable () -> Date
+    /// A plain member is denied every org's billing and that rarely changes, so re-check it hourly.
+    static let deniedProbeRetryInterval: TimeInterval = 60 * 60
+    private var deniedProbe: (token: String, at: Date)?
 
     init(
         authStore: CopilotAuthStore = CopilotAuthStore(),
@@ -108,7 +111,7 @@ final class CopilotProvider: ProviderRuntime {
     private func orgBillingLines(token: String) async -> [MetricLine] {
         if let cached = defaults.string(forKey: Self.billingOrgDefaultsKey) {
             do {
-                if let lines = try await usageLines(org: cached, token: token) {
+                if case let .usage(lines) = try await orgBilling(org: cached, token: token) {
                     return lines
                 }
                 // The cached org answered but no longer shows Copilot usage (left the org, lost the
@@ -119,6 +122,11 @@ final class CopilotProvider: ProviderRuntime {
                 AppLog.warn(LogTag.plugin("copilot"), "org billing lookup failed for the remembered org: \(error.localizedDescription)")
                 return []
             }
+        }
+
+        if !ProviderRefreshContext.isManual, let probe = deniedProbe, probe.token == token,
+           now().timeIntervalSince(probe.at) < Self.deniedProbeRetryInterval {
+            return []
         }
 
         let orgs: [String]
@@ -136,33 +144,46 @@ final class CopilotProvider: ProviderRuntime {
             return []
         }
 
+        var allDenied = !orgs.isEmpty
         for org in orgs {
             do {
-                if let lines = try await usageLines(org: org, token: token) {
+                switch try await orgBilling(org: org, token: token) {
+                case .usage(let lines):
                     defaults.set(org, forKey: Self.billingOrgDefaultsKey)
                     return lines
+                case .noUsage:
+                    allDenied = false
+                case .denied:
+                    break
                 }
             } catch {
                 // One org's billing having an outage must not hide another org's usage — keep probing.
                 AppLog.warn(LogTag.plugin("copilot"), "org billing summary failed for one org; trying the next: \(error.localizedDescription)")
+                allDenied = false
             }
         }
+        deniedProbe = allDenied ? (token, now()) : nil
         return []
     }
 
-    /// One org's billing summary → metric lines, or `nil` when this org definitively has nothing to show
-    /// (no access — the expected 403 for plain members — or no Copilot credit usage in the summary).
-    /// Throws for transient failures (transport errors, 429, 5xx) so callers keep the cached org instead
-    /// of treating a brief outage as a stale org.
-    private func usageLines(org: String, token: String) async throws -> [MetricLine]? {
+    private enum OrgBilling {
+        case usage([MetricLine])
+        case noUsage
+        case denied
+    }
+
+    /// One org's billing summary. `denied` is the expected answer for plain members.
+    /// Throws for transient failures (transport errors, rate limits, 5xx) so callers keep the cached org
+    /// instead of treating a brief outage as a stale org.
+    private func orgBilling(org: String, token: String) async throws -> OrgBilling {
         let response = try await orgBillingClient.fetchUsageSummary(org: org, token: token)
         guard response.statusCode == 200 else {
             AppLog.debug(LogTag.plugin("copilot"), "org billing summary for one org: HTTP \(response.statusCode)")
-            if response.statusCode == 429 || response.statusCode >= 500 {
+            if CopilotUsageMapper.isRateLimit(response) || response.statusCode >= 500 {
                 throw CopilotUsageError.requestFailed(response.statusCode)
             }
-            return nil
+            return response.statusCode == 403 || response.statusCode == 404 ? .denied : .noUsage
         }
-        return CopilotOrgBillingMapper.usageLines(response)
+        return CopilotOrgBillingMapper.usageLines(response).map(OrgBilling.usage) ?? .noUsage
     }
 }
