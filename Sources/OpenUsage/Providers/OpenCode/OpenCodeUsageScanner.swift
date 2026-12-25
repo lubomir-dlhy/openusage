@@ -20,6 +20,7 @@ struct OpenCodeUsageScanner: Sendable {
     var sqlite: SQLiteAccessing
     var databasePaths: @Sendable () throws -> [String]
     private let readFailureReporter: UsageLogReadFailureReporter
+    private let rowCache = OpenCodeRowCache<Row>()
 
     init(
         sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
@@ -75,11 +76,14 @@ struct OpenCodeUsageScanner: Sendable {
         for path in paths {
             do {
                 // A database with no message tables has no usage to read and does not vote on failure.
-                guard let tables = try OpenCodeCodexUsageScanner.messageTables(in: path, sqlite: sqlite) else { continue }
-                checked.insert(path)
-                if let json = try sqlite.queryValue(path: path, sql: Self.dataSQL(cutoffMs: cutoffMs, tables: tables)) {
-                    rows.append(contentsOf: Self.parseRows(json))
+                let databaseRows = try rowCache.rows(path: path, query: "\(cutoffMs)") {
+                    guard let tables = try OpenCodeCodexUsageScanner.messageTables(in: path, sqlite: sqlite) else { return nil }
+                    return try sqlite.queryValue(path: path, sql: Self.dataSQL(cutoffMs: cutoffMs, tables: tables))
+                        .map(Self.parseRows) ?? []
                 }
+                guard let databaseRows else { continue }
+                checked.insert(path)
+                rows.append(contentsOf: databaseRows)
             } catch {
                 checked.insert(path)
                 failures[path] = error.localizedDescription
@@ -138,7 +142,7 @@ struct OpenCodeUsageScanner: Sendable {
 
     // MARK: - Parsing
 
-    private struct Row {
+    private struct Row: Sendable {
         var ms: Double
         var cost: Double
         var tokens: Int
