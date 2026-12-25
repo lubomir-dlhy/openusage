@@ -144,7 +144,7 @@ actor ClaudeLogUsageScanner {
 
         var files = Self.usageFiles(under: roots)
         if organizationID != nil || claimsDefaultHome {
-            files = ownedUsageFiles(files, claimsDefaultHome: claimsDefaultHome)
+            files = ownedUsageFiles(files, since: since, claimsDefaultHome: claimsDefaultHome)
         }
         guard !Task.isCancelled else { return nil }
         guard !files.isEmpty else {
@@ -341,6 +341,7 @@ actor ClaudeLogUsageScanner {
     /// inherit their parent session's ownership. Keep this outside the shared parsed-entry cache.
     private func ownedUsageFiles(
         _ files: [JSONLScanning.DiscoveredFile],
+        since: Date,
         claimsDefaultHome: Bool
     ) -> [JSONLScanning.DiscoveredFile] {
         let coworkPrefix = homeDirectory()
@@ -357,8 +358,11 @@ actor ClaudeLogUsageScanner {
         // Optional values retain read failures for this pass without persisting them.
         var identities: [String: ClaudeSessionIdentity?] = [:]
 
-        for file in files {
+        // Files older than the window add no usage. Check them last, and only until one is owned: that
+        // is all it takes to tell an idle account (empty series) from one with no logs (`nil`).
+        for file in files.filter({ $0.mtime >= since }) + files.filter({ $0.mtime < since }) {
             guard !Task.isCancelled else { return [] }
+            if file.mtime < since, !ownedFiles.isEmpty { break }
             guard seenPaths.insert(file.path).inserted else { continue }
             let canonicalPath = URL(fileURLWithPath: file.path).resolvingSymlinksInPath().path
             if canonicalPath.hasPrefix(coworkPrefix) {
