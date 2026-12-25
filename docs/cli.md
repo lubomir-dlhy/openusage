@@ -23,6 +23,15 @@ card, so existing usage keeps working unchanged as multi-account support arrives
 contains every matched provider; an ID that names nothing exits with an error. There is no aliasing
 or account-picking logic.
 
+## Shell settings
+
+Folders and API keys exported in your shell profile count even when `openusage` runs outside a terminal.
+A read that refreshes something, or uses `--force`, starts your login shell once to look them up. When
+every requested provider is still fresh, the command uses the folder settings the app saved at its last
+launch instead, so a slow profile doesn't delay it. Exports in the calling process always win. After you
+change or remove a folder setting in your profile, cached reads can keep the old one until you restart
+OpenUsage, just like the app itself.
+
 ## Install on `PATH`
 
 In OpenUsage, open **Settings → Command Line** and click **Install…**. After the standard macOS
