@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import OpenUsage
 
-/// Phase 3: per-account layout defaults + enablement. A newly-added account is seeded with its provider's
+/// Per-account layout defaults + enablement. A newly-added account is seeded with its provider's
 /// default metrics/pins (account-scoped), single-account installs are unchanged, and enable/disable +
 /// ordering work per account id.
 @MainActor
