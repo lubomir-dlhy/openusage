@@ -40,6 +40,11 @@ event markers in one pass, also adapted from Runway #45.
 
 A failed refresh **never wipes your data**: the last good values stay on screen, and a small warning triangle appears next to the provider's name — hover it for the error message (e.g. "Not logged in"). The error clears on the next successful refresh.
 
+If a provider failed because the Mac had no working connection, it is tried again as soon as the network is
+back, usually within a second or two, instead of at the next five-minute pass. This covers waking from sleep,
+starting before Wi-Fi has joined, and switching networks. OpenUsage waits for macOS to report the connection,
+so nothing polls while you are offline, and providers that are already up to date are not fetched again.
+
 A provider that stops responding altogether is given up on after two minutes. Its spinner stops, the
 warning triangle reads "Refresh timed out after 120s", and it is tried again on a later pass — so one
 stuck provider can't leave a spinner turning for the rest of the session. The wait is deliberately long:
