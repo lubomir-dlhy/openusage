@@ -92,6 +92,13 @@ final class WidgetDataStore {
     /// Per-provider earliest next-probe time after a failure (see `failureRetryBackoff`). Not part of
     /// observable UI state, so it's excluded from `@Observable` tracking.
     @ObservationIgnored private var failureRetryAfter: [String: Date] = [:]
+    /// Providers whose last refresh never reached the network. They skip the failure backoff, so the pass
+    /// that follows a network recovery can retry them.
+    @ObservationIgnored private var networkFailedProviderIDs: Set<String> = []
+    /// True mid-refresh too: requests that started offline may still be about to fail.
+    var shouldRetryOnNetworkRecovery: Bool {
+        !refreshingProviderIDs.isEmpty || networkFailedProviderIDs.contains(where: isProviderEnabled)
+    }
 
     /// Owns the quota pace-notification subsystem (dedup state, fire/deliver decision, trace). This store
     /// just gathers each pass's enabled bounded metrics and delegates.
@@ -212,6 +219,7 @@ final class WidgetDataStore {
         providerErrors = providerErrors.filter { known.contains($0.key) }
         refreshingProviderIDs = refreshingProviderIDs.filter { known.contains($0) }
         failureRetryAfter = failureRetryAfter.filter { known.contains($0.key) }
+        networkFailedProviderIDs.formIntersection(known)
         // Paint any newly-added account's last-known cached values immediately (before the refresh lands).
         let cached = cache.loadSnapshots(providerIDs: registry.providers.map(\.id))
         for (id, snap) in cached where snapshots[id] == nil { snapshots[id] = snap }
@@ -388,7 +396,13 @@ final class WidgetDataStore {
             // collapsing every row to "No data". The provider error string is already user-safe.
             providerErrors[providerID] = message
             // Negative-cache the failure so a wake burst can't re-probe this provider in a tight loop.
-            failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
+            if snapshot.errorCategory == .network {
+                networkFailedProviderIDs.insert(providerID)
+                failureRetryAfter[providerID] = nil
+            } else {
+                networkFailedProviderIDs.remove(providerID)
+                failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
+            }
             AppLog.warn(.refresh, "\(providerID) failed: \(message)")
             return .failed
         }
@@ -397,6 +411,7 @@ final class WidgetDataStore {
         }
         // Recovered: drop any backoff so the provider resumes the normal cadence immediately.
         failureRetryAfter[providerID] = nil
+        networkFailedProviderIDs.remove(providerID)
         // A provider can refresh its live limits successfully while its optional local log/CSV scan
         // produces no result. Keep only the last-good normalized history in that case; the new plan,
         // limits, warnings, and timestamp still win. A non-nil empty history remains authoritative and

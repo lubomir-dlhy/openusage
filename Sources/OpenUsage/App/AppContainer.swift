@@ -330,9 +330,20 @@ final class AppContainer {
     /// Sparkle's update bookkeeping, and unrelated global-domain changes from other processes. Waking on
     /// that, with no minimum interval before re-refreshing, collapsed the fixed 5-minute cadence into a
     /// refresh storm.
-    private static func startPeriodicRefresh(dataStore: WidgetDataStore) -> Task<Void, Never> {
+    ///
+    /// A pass that failed for lack of a connection is retried as soon as the network is back (`network`).
+    static func startPeriodicRefresh(
+        dataStore: WidgetDataStore,
+        network: NetworkRecoveryMonitor = NetworkRecoveryMonitor()
+    ) -> Task<Void, Never> {
         Task {
             let wakeSignal = RefreshWakeSignal()
+            network.start { [weak dataStore] in
+                guard dataStore?.shouldRetryOnNetworkRecovery == true else { return }
+                AppLog.info(.refresh, "network is back; retrying failed providers")
+                wakeSignal.wake()
+            }
+            defer { network.stop() }
             while !Task.isCancelled {
                 await dataStore.refreshAll()
                 // Re-evaluate quota pace milestones every tick — after the refresh so it sees fresh data,

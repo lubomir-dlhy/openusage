@@ -45,6 +45,8 @@ final class RefreshWakeSignal {
         continuation.finish()
     }
 
+    func wake() { continuation.yield() }
+
     /// Returns when a wake has been posted — including one buffered while the caller was doing other
     /// work — or when `timeout` elapses, whichever comes first (the timer feeds the same stream). Also
     /// returns promptly when the surrounding task is cancelled. If the timeout and a wake race, the
