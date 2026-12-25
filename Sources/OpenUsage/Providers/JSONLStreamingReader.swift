@@ -83,7 +83,7 @@ enum JSONLStreamingReader {
 
             var offset = chunk.startIndex
             while offset < chunk.endIndex {
-                let newline = chunk[offset..<chunk.endIndex].firstIndex(of: UInt8(ascii: "\n"))
+                let newline = chunk.firstNewline(from: offset)
                 let end = newline ?? chunk.endIndex
                 let fragment = chunk[offset..<end]
                 let fragmentCount = fragment.count
@@ -171,3 +171,26 @@ enum JSONLStreamingReader {
 }
 
 struct JSONLStatelessParserState: Sendable {}
+
+extension Data {
+    func firstNewline(from start: Index) -> Index? {
+        withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress, start < endIndex,
+                  let hit = memchr(base + (start - startIndex), 0x0A, endIndex - start)
+            else { return nil }
+            return startIndex + (UnsafeRawPointer(hit) - base)
+        }
+    }
+
+    /// Non-empty lines as slices. `memchr` instead of `split`, which tests log bytes one at a time.
+    func jsonlLines() -> [Data] {
+        var lines: [Data] = []
+        var start = startIndex
+        while start < endIndex {
+            let end = firstNewline(from: start) ?? endIndex
+            if end > start { lines.append(self[start..<end]) }
+            start = end + 1
+        }
+        return lines
+    }
+}
