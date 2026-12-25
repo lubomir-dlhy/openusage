@@ -28,6 +28,54 @@ struct UsageHistoryDocument: Hashable, Sendable, Codable, Identifiable {
         return Array(newest.values)
     }
 
+    /// How long an unchanged file may go without a rewrite, which keeps its "Updated" time meaningful.
+    static let unchangedRewriteInterval: TimeInterval = 60 * 60
+
+    func needsWrite(replacing published: UsageHistoryDocument) -> Bool {
+        let age = updatedAt.timeIntervalSince(published.updatedAt)
+        return age < 0 || age >= Self.unchangedRewriteInterval || !hasSameUsage(as: published)
+    }
+
+    /// Whether both carry the same usage, whatever their time stamps. Each scan lists models in random
+    /// order and adds costs in random order, so order and floating-point noise don't count.
+    func hasSameUsage(as other: UsageHistoryDocument) -> Bool {
+        let (shape, costs) = canonical()
+        let (otherShape, otherCosts) = other.canonical()
+        return shape == otherShape && zip(costs, otherCosts).allSatisfy { abs($0 - $1) < 1e-6 }
+    }
+
+    /// The document in a fixed order with its costs moved into a list; a cost's presence stays behind.
+    private func canonical() -> (shape: UsageHistoryDocument, costs: [Double]) {
+        var shape = self
+        shape.updatedAt = .distantPast
+        var costs: [Double] = []
+        func take(_ cost: inout Double?) {
+            guard let value = cost else { return }
+            costs.append(value)
+            cost = 0
+        }
+        for id in providers.keys.sorted() {
+            guard var history = providers[id] else { continue }
+            history.series.daily.sort { $0.date < $1.date }
+            for day in history.series.daily.indices { take(&history.series.daily[day].costUSD) }
+            if var modelDays = history.modelUsage?.daily.sorted(by: { $0.date < $1.date }) {
+                for day in modelDays.indices {
+                    modelDays[day].models.sort { $0.model < $1.model }
+                    for model in modelDays[day].models.indices {
+                        take(&modelDays[day].models[model].costUSD)
+                        guard var variants = modelDays[day].models[model].variants else { continue }
+                        variants.sort { $0.model < $1.model }
+                        for variant in variants.indices { take(&variants[variant].costUSD) }
+                        modelDays[day].models[model].variants = variants
+                    }
+                }
+                history.modelUsage = ModelUsageSeries(daily: modelDays)
+            }
+            shape.providers[id] = history
+        }
+        return (shape, costs)
+    }
+
     func validate() throws {
         guard schema == Self.currentSchema || schema == Self.accountSchema else {
             throw UsageHistoryDocumentError.unsupportedSchema

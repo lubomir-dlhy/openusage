@@ -32,9 +32,12 @@ normalized format. Quotas, plans, balances, and provider errors remain this Mac'
 those snapshots. Rows retained in an older peer file are ignored once they fall outside the same
 calendar window used by the local history scanners.
 
-This Mac updates its file after a five-minute refresh batch, a manual refresh, or a provider enablement
-change. iCloud delivery is eventually consistent, so another Mac can take longer than five minutes to
-receive it, especially while offline. Downloaded changes reload immediately when macOS reports them.
+This Mac checks its file after a five-minute refresh batch, a manual refresh, or a provider enablement
+change, and rewrites it when the usage in it changed. A file whose usage stands still is rewritten about
+once an hour, so an idle Mac can read "Updated 55m ago" while it is running normally. iCloud delivery is
+eventually consistent, so another Mac can take longer than five minutes to receive it, especially while
+offline. Downloaded changes reload immediately when macOS reports them; only files that changed since the
+last look are read again.
 
 ## Multiple accounts across Macs
 
@@ -53,7 +56,7 @@ same id — with the full cross-machine history already attached.
 Macs running an older OpenUsage read their own format but report this Mac's newer file as "update
 OpenUsage" — update both sides to sync multi-account machines.
 
-Settings lists each valid device file with the time that Mac generated it. To remove a Mac from the
+Settings lists each valid device file with the time that Mac last wrote it. To remove a Mac from the
 combined summary, turn sync off on that Mac; this deletes its file from iCloud. Turning sync off also
 stops that Mac from reading peers and immediately returns every surface there to local-only spend.
 Malformed files are ignored and reported in Settings and the app log.

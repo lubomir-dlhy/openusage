@@ -450,8 +450,11 @@ final class WidgetDataStore {
     /// Replaces the downloaded peer set. A conflicted duplicate device file resolves to the newest
     /// valid document, and this Mac's own downloaded copy is excluded in favor of current memory.
     func setPeerHistoryDocuments(_ documents: [UsageHistoryDocument], ownDeviceID: String) {
-        peerHistoryDocuments = UsageHistoryDocument.newestByDevice(documents)
+        let peers = UsageHistoryDocument.newestByDevice(documents)
             .filter { $0.deviceID != ownDeviceID }
+            .sorted { $0.deviceID < $1.deviceID }
+        guard peers != peerHistoryDocuments else { return }
+        peerHistoryDocuments = peers
         rebuildRenderedSnapshots()
     }
 
@@ -575,6 +578,10 @@ final class WidgetDataStore {
             now: renderDate
         )
         var rendered = localSnapshots
+        // An unchanged peer file is rewritten only hourly, so until then its history is current.
+        let peersCurrentUntil = UsageHistoryDocument.unchangedRewriteInterval + Self.stalenessThreshold
+        let peersUpdatedAt = peerHistoryDocuments.map(\.updatedAt).max()
+            .flatMap { renderDate.timeIntervalSince($0) < peersCurrentUntil ? nil : $0 }
         for (providerID, history) in merged {
             guard let descriptor = registry.historyDescriptorsByProvider[providerID],
                   let provider = registry.provider(id: providerID)
@@ -583,7 +590,7 @@ final class WidgetDataStore {
                 providerID: providerID,
                 displayName: provider.displayName,
                 lines: [],
-                refreshedAt: peerHistoryDocuments.map(\.updatedAt).max() ?? renderDate
+                refreshedAt: peersUpdatedAt ?? renderDate
             )
             rendered[providerID] = UsageHistorySnapshotRenderer.render(
                 local: local,

@@ -22,7 +22,9 @@ final class ICloudUsageSyncStoreTests: XCTestCase {
     func testAdjacentHistoryChangesDebounceToOneWrite() async throws {
         let defaults = makeDefaults("debounce")
         let fileStore = RecordingHistoryFileStore()
-        let sync = makeSync(defaults: defaults, fileStore: fileStore, writeDebounce: .milliseconds(20))
+        let sync = makeSync(
+            defaults: defaults, fileStore: fileStore, writeDebounce: .milliseconds(20), now: hourPerRead()
+        )
         sync.enabled = true
         try await waitUntil { await fileStore.writeCount == 1 }
 
@@ -99,7 +101,9 @@ final class ICloudUsageSyncStoreTests: XCTestCase {
     func testBackgroundReloadShowsSyncActivity() async throws {
         let defaults = makeDefaults("background-sync-activity")
         let fileStore = RecordingHistoryFileStore()
-        let sync = makeSync(defaults: defaults, fileStore: fileStore, writeDebounce: .milliseconds(10))
+        let sync = makeSync(
+            defaults: defaults, fileStore: fileStore, writeDebounce: .milliseconds(10), now: hourPerRead()
+        )
 
         sync.enabled = true
         try await waitUntil {
@@ -156,7 +160,8 @@ final class ICloudUsageSyncStoreTests: XCTestCase {
         defaults: UserDefaults,
         fileStore: RecordingHistoryFileStore,
         deviceIDStore: MemoryDeviceIDStore = MemoryDeviceIDStore(),
-        writeDebounce: Duration = .seconds(3)
+        writeDebounce: Duration = .seconds(3),
+        now: @escaping () -> Date = Date.init
     ) -> ICloudUsageSyncStore {
         let dataStore = WidgetDataStore(
             registry: WidgetRegistry(providers: [], descriptors: []),
@@ -170,8 +175,18 @@ final class ICloudUsageSyncStoreTests: XCTestCase {
             fileStore: fileStore,
             deviceIDStore: deviceIDStore,
             writeDebounce: writeDebounce,
-            observesMetadataChanges: false
+            observesMetadataChanges: false,
+            now: now
         )
+    }
+
+    /// Every write lands an hour after the last, so it goes out although no usage changed.
+    private func hourPerRead() -> () -> Date {
+        var now = Date()
+        return {
+            now += UsageHistoryDocument.unchangedRewriteInterval
+            return now
+        }
     }
 
     private func makeDefaults(_ name: String) -> UserDefaults {
