@@ -80,4 +80,5 @@ directory (OpenCode partitions its database by release channel — stable is `op
 line is `opencode-next.db` — so all channels are unioned). Both `opencode-go` (Go) and `opencode` (Zen)
 count. OpenCode 1 logs to the `message` table and OpenCode 2 to `session_message`; both are read, and
 completed context compactions count too. OpenCode 2 copies old messages into the new table under the
-same ID, so each message is counted once. Read-only.
+same ID, so each message is counted once. Read-only. A database that hasn't changed since the last
+refresh isn't read again.
