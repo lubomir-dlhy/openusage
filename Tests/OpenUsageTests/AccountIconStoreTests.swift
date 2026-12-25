@@ -47,6 +47,18 @@ struct AccountIconStoreTests {
         #expect(AccountIconStore.image(named: secondName) == nil)
     }
 
+    @Test func failedSaveKeepsPreviousIcon() throws {
+        let accountID = "claude#test-\(UUID().uuidString)"
+        let source = try makeTempPNG(); defer { try? FileManager.default.removeItem(at: source) }
+        let fileName = try AccountIconStore.save(imageAt: source, for: accountID)
+        defer { AccountIconStore.removeIcon(forAccountID: accountID) }
+
+        let missing = source.deletingLastPathComponent().appendingPathComponent("missing-\(UUID().uuidString).png")
+        #expect(throws: (any Error).self) { try AccountIconStore.save(imageAt: missing, for: accountID) }
+
+        #expect(AccountIconStore.image(named: fileName) != nil)
+    }
+
     @Test func providerUsesCustomIconWhenSet() {
         let custom = ProviderAccount(id: "claude#9", providerID: "claude", label: "Work", configDir: nil, iconFileName: "x.png")
         #expect(ClaudeProvider(account: custom).provider.icon == .customFile("x.png"))

@@ -23,11 +23,13 @@ enum AccountIconStore {
     /// Copy a user-picked image into storage for the given account; returns the stored file name to
     /// persist on the account. Replaces any previous icon for that account.
     static func save(imageAt sourceURL: URL, for accountID: String) throws -> String {
+        // Read first, so a file that can't be read leaves the previous icon in place.
+        let data = try Data(contentsOf: sourceURL)
         removeIcon(forAccountID: accountID)
         let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
         let fileName = "\(sanitize(accountID)).\(ext)"
         let dest = directory.appendingPathComponent(fileName)
-        try FileManager.default.copyItem(at: sourceURL, to: dest)
+        try data.write(to: dest, options: .atomic)
         cache[fileName] = nil
         return fileName
     }
