@@ -27,18 +27,3 @@ struct RefreshingScope<Content: View>: View {
         content(popoverIsVisible ? dataStore.refreshingProviderIDs : [])
     }
 }
-
-/// Re-renders time-dependent content every `interval` seconds and whenever the popover opens, so the
-/// first frame never shows an old countdown.
-struct PopoverClock<Content: View>: View {
-    @Environment(\.popoverIsVisible) private var popoverIsVisible
-    let interval: TimeInterval
-    @ViewBuilder let content: (Date) -> Content
-
-    var body: some View {
-        let _ = popoverIsVisible
-        TimelineView(.periodic(from: .now, by: interval)) { context in
-            content(context.date)
-        }
-    }
-}
