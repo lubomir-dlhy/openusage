@@ -25,6 +25,18 @@ struct SystemProcessRunner: ProcessRunning {
         environment: [String: String],
         timeout: TimeInterval
     ) throws -> ProcessResult {
+        // Pipes are autoreleased: without a pool, a long scan keeps two descriptors open per call.
+        try autoreleasepool {
+            try launch(executable: executable, arguments: arguments, environment: environment, timeout: timeout)
+        }
+    }
+
+    private func launch(
+        executable: String,
+        arguments: [String],
+        environment: [String: String],
+        timeout: TimeInterval
+    ) throws -> ProcessResult {
         let process = Process()
         if executable.hasPrefix("/") {
             process.executableURL = URL(fileURLWithPath: executable)
