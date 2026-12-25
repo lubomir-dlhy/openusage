@@ -9,6 +9,7 @@ actor GrokLogUsageScanner {
     private let environment: EnvironmentReading
     private let homeDirectory: @Sendable () -> URL
     private let scanner: IncrementalJSONLScanner<Entry>
+    private var memo = LogUsageScanMemo<Entry>()
 
     /// One model's contribution to a completed turn. Event identifiers let copied session transcripts
     /// deduplicate the same notification without collapsing multiple models within that notification.
@@ -55,13 +56,19 @@ actor GrokLogUsageScanner {
             return nil
         }
 
-        guard let entries = await scanner.items(
+        guard let scanned = await scanner.scannedFiles(
             from: files,
             since: since,
             cacheIdentity: identity,
             tailParser: .stateless(Self.parseFile)
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(entries: Self.dedup(entries), since: since, pricing: pricing)
+        return memo.scan(
+            files: scanned,
+            inputs: LogUsageScanInputs(since: since, pricing: pricing),
+            timestamp: { $0.timestamp },
+            duplicateID: { $0.eventID },
+            total: { Self.aggregate(entries: Self.dedup($0), since: since, pricing: pricing) }
+        )
     }
 
     private func grokHome() -> URL {
