@@ -77,7 +77,7 @@ actor GrokLogUsageScanner {
     static func parseFile(_ data: Data) -> [Entry] {
         let completedTurnMarker = Data("turn_completed".utf8)
         var entries: [Entry] = []
-        for line in data.split(separator: UInt8(ascii: "\n")) {
+        for line in data.jsonlLines() {
             guard line.range(of: completedTurnMarker) != nil,
                   let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
             else { continue }
