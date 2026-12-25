@@ -196,19 +196,17 @@ final class LayoutStore {
 
         for accountID in newAccountIDs {
             if !providerOrder.contains(accountID) { providerOrder.append(accountID) }
+            // `expanded` passes other providers' ids through; seeding those would undo the user's choices.
+            func seeds(_ baseIDs: [String]) -> [String] {
+                DefaultLayout.expanded(baseIDs, forAccountIDs: [accountID])
+                    .filter { $0.hasPrefix("\(accountID).") && newRegistry.descriptor(id: $0) != nil }
+            }
             let placedSet = Set(placed.map(\.descriptorID))
-            for id in DefaultLayout.expanded(DefaultLayout.metricIDs, forAccountIDs: [accountID])
-            where newRegistry.descriptor(id: id) != nil && !placedSet.contains(id) {
+            for id in seeds(DefaultLayout.metricIDs) where !placedSet.contains(id) {
                 placed.append(PlacedWidget(descriptorID: id))
             }
-            pinnedMetricIDs.formUnion(
-                DefaultLayout.expanded(DefaultLayout.pinnedMetricIDs, forAccountIDs: [accountID])
-                    .filter { newRegistry.descriptor(id: $0) != nil }
-            )
-            expandedMetricIDs.formUnion(
-                DefaultLayout.expanded(DefaultLayout.expandedMetricIDs, forAccountIDs: [accountID])
-                    .filter { newRegistry.descriptor(id: $0) != nil }
-            )
+            pinnedMetricIDs.formUnion(seeds(DefaultLayout.pinnedMetricIDs))
+            expandedMetricIDs.formUnion(seeds(DefaultLayout.expandedMetricIDs))
         }
 
         syncPlacedOrder(persistChanges: true)
