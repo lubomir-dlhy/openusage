@@ -211,13 +211,13 @@ private struct AccountTableChips: View {
     var body: some View {
         let resets = AccountTable.resets(in: row.entries)
         if row.renewal != nil || resets != nil {
-            TimelineView(.periodic(from: .now, by: 30)) { context in
+            PopoverClock(interval: 30) { now in
                 HStack(spacing: 5) {
                     if let renewal = row.renewal {
-                        AccountRenewalChip(renewal: renewal, now: context.date)
+                        AccountRenewalChip(renewal: renewal, now: now)
                     }
                     if let resets {
-                        AccountResetsChip(resets: resets, now: context.date)
+                        AccountResetsChip(resets: resets, now: now)
                     }
                 }
             }
@@ -355,8 +355,8 @@ private struct AccountTableCell: View {
     var body: some View {
         if let data = entry?.data {
             if data.isBounded {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    meter(data, now: context.date)
+                PopoverClock(interval: 30) { now in
+                    meter(data, now: now)
                 }
             } else {
                 values(data)
