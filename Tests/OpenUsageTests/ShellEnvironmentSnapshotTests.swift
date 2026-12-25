@@ -114,6 +114,15 @@ final class ShellEnvironmentSnapshotTests: XCTestCase {
         }
     }
 
+    func testUpgradeDiscardsSnapshotThatNeverCapturedThePiFolder() throws {
+        let defaults = makeScratchDefaults()
+        let legacy = ShellEnvironmentSnapshot(values: ["CODEX_HOME": "/test/main"], capturedAt: Date())
+        defaults.set(try JSONEncoder().encode(legacy), forKey: "openusage.shellEnvSnapshot.v2")
+
+        XCTAssertNil(ShellEnvironmentSnapshotStore(defaults: defaults).load())
+        XCTAssertTrue(ShellEnvironmentSnapshot.capturedKeys.contains("PI_CODING_AGENT_DIR"))
+    }
+
     // MARK: - ProcessEnvironmentReader layering (process env → snapshot pin for identity keys → live capture)
 
     func testReaderPrefersTheProcessEnvironment() {

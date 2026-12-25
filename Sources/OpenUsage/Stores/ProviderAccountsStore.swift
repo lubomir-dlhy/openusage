@@ -120,10 +120,12 @@ final class ProviderAccountsStore {
     static let storageKey = "openusage.providerAccounts.v1"
 
     private let defaults: UserDefaults
+    private let isReadOnly: Bool
     private(set) var records: [ProviderAccountRecord]
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, isReadOnly: Bool = false) {
         self.defaults = defaults
+        self.isReadOnly = isReadOnly
         if let data = defaults.data(forKey: Self.storageKey) {
             do {
                 self.records = try JSONDecoder().decode([ProviderAccountRecord].self, from: data)
@@ -279,6 +281,7 @@ final class ProviderAccountsStore {
     }
 
     private func persist() {
+        guard !isReadOnly else { return }
         guard let data = try? JSONEncoder().encode(records) else {
             AppLog.error(.config, "failed to encode provider-account records; keeping previous persisted state")
             return
