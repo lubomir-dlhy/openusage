@@ -97,7 +97,16 @@ enum PanelHeightBridge {
 extension View {
     /// Make this view's enclosing menu-bar panel follow `height` on SwiftUI's animation clock. Attach
     /// at the body root, outside any `.animation(nil, …)` scope, so the height rides the active spring.
-    func drivesPanelHeight(_ height: CGFloat) -> some View {
-        modifier(PanelHeightModifier(height: height))
+    /// Takes a binding so a new height re-evaluates only the follower, not the view that owns it.
+    func drivesPanelHeight(_ height: Binding<CGFloat>) -> some View {
+        modifier(PanelHeightFollower(height: height))
+    }
+}
+
+private struct PanelHeightFollower: ViewModifier {
+    @Binding var height: CGFloat
+
+    func body(content: Content) -> some View {
+        content.modifier(PanelHeightModifier(height: height))
     }
 }
