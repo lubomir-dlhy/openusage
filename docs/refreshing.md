@@ -11,6 +11,8 @@
   answers with them, while slower extras (plan, resets, credits, local spend) are still loading. Until
   then the other rows keep their last values and the spinner keeps turning. Only the finished refresh is
   cached, synced, used for alerts, or served by the local API; if it fails, the last good values return.
+- Within a provider, requests that don't need each other's answer are sent together (Codex, Cursor, Ollama,
+  OpenRouter, Z.ai), so slow ones don't add up. Requests that need the main answer or a renewed login still wait.
 - With [iCloud Sync](icloud-sync.md) on, a refresh batch writes one machine-history file after the whole
   batch finishes. Manual provider refreshes write after that provider finishes, and adjacent changes are
   debounced into one write.

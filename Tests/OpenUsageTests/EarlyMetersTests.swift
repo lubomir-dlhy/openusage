@@ -308,7 +308,7 @@ final class EarlyMetersProviderTests: XCTestCase {
         await verify(OpenRouterProvider(
             authStore: OpenRouterAuthStore(files: FakeFiles(), environment: FakeEnvironment(["OPENROUTER_API_KEY": "key"])),
             usageClient: OpenRouterUsageClient(http: http), now: { Self.now }
-        ), http, label: "Credits", after: [credits], of: 2)
+        ), http, label: "Credits", after: [credits], overlapping: [URL(string: OpenRouterUsageClient.keyURL)!], of: 2)
     }
 
     func testZAI() async {
@@ -318,7 +318,7 @@ final class EarlyMetersProviderTests: XCTestCase {
         await verify(ZAIProvider(
             authStore: ZAIAuthStore(files: FakeFiles(), environment: FakeEnvironment(["ZAI_API_KEY": "key"])),
             usageClient: ZAIUsageClient(http: http), now: { Self.now }
-        ), http, label: "Session", after: [ZAIUsageClient.quotaURL], of: 2)
+        ), http, label: "Session", after: [ZAIUsageClient.quotaURL], overlapping: [ZAIUsageClient.subscriptionURL], of: 2)
     }
 
     // MARK: - Fixture
@@ -375,11 +375,11 @@ final class EarlyMetersProviderTests: XCTestCase {
 
     @discardableResult
     private func verify(
-        _ provider: ProviderRuntime, _ http: RoutingHTTPClient, label: String, after sent: [URL], of total: Int? = nil,
-        line: UInt = #line
+        _ provider: ProviderRuntime, _ http: RoutingHTTPClient, label: String, after sent: [URL],
+        overlapping: Set<URL> = [], of total: Int? = nil, line: UInt = #line
     ) async -> [Call] {
         let (calls, snapshot) = await shown(by: provider, http)
-        XCTAssertEqual(calls.first?.sent, sent, "only the main request may come first", line: line)
+        XCTAssertEqual(calls.first?.sent.filter { !overlapping.contains($0) }, sent, "only the main request may come first", line: line)
         XCTAssertTrue(calls.first?.lines.contains { $0.label == label } == true, line: line)
         for meter in calls.flatMap(\.lines) {
             XCTAssertEqual(snapshot.line(label: meter.label), meter, line: line)
