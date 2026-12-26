@@ -72,8 +72,10 @@ final class OllamaProvider: ProviderRuntime {
 
         // The balance endpoint is required; the account endpoint is best-effort (plan name only), so a
         // failure there must not blank out the meters.
-        let balance = await load { try await usageClient.fetchBalance(key: key) }
-        let account = await loadAccount { try await usageClient.fetchAccount(key: key) }
+        let client = usageClient
+        async let balanceLoad = Self.load { try await client.fetchBalance(key: key) }
+        async let accountLoad = Self.loadAccount { try await client.fetchAccount(key: key) }
+        let (balance, account) = await (balanceLoad, accountLoad)
 
         var accountBody: Data?
         var warning: String?
@@ -115,7 +117,7 @@ final class OllamaProvider: ProviderRuntime {
 
     /// Run the required balance call and classify the outcome: the body on 2xx, an auth failure on
     /// 401/403, or a typed failure for any other non-2xx or transport error.
-    private func load(_ call: () async throws -> HTTPResponse) async -> UsageResult {
+    private nonisolated static func load(_ call: @Sendable () async throws -> HTTPResponse) async -> UsageResult {
         do {
             let response = try await call()
             if response.statusCode == 401 || response.statusCode == 403 { return .authFailure }
@@ -131,7 +133,7 @@ final class OllamaProvider: ProviderRuntime {
     /// Run the best-effort account call. It never throws into the snapshot — a transport error or a
     /// non-2xx just means "no plan name this refresh" — but it returns *why* so the caller can log the
     /// failure and warn, rather than letting it disappear.
-    private func loadAccount(_ call: () async throws -> HTTPResponse) async -> Result<Data, OllamaUsageError> {
+    private nonisolated static func loadAccount(_ call: @Sendable () async throws -> HTTPResponse) async -> Result<Data, OllamaUsageError> {
         do {
             let response = try await call()
             guard (200..<300).contains(response.statusCode) else {
@@ -144,7 +146,7 @@ final class OllamaProvider: ProviderRuntime {
     }
 }
 
-private enum UsageResult {
+private enum UsageResult: Sendable {
     case success(Data)
     case authFailure
     case failed(OllamaUsageError)

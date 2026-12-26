@@ -49,6 +49,10 @@ Set the snapshot's `plan` when the provider exposes a plan name. On failure, ret
 the failure by a stable, non-private reason such as "not logged in" or "network". Use the message-only
 factory only when there is no typed error, and never return stale or empty data silently.
 
+If optional requests or a log scan follow the main one, call `ProviderRefreshContext.showMeters(_:)` with the
+main lines first, so they show without waiting. Pass only lines the finished snapshot repeats unchanged.
+Send independent requests together (`async let`), but only once the main request has settled the token.
+
 ## Steps
 
 1. **Check first.** Look at open issues and `docs/providers/` to see if the provider is already requested

@@ -24,6 +24,12 @@ final class CodexProvider: ProviderRuntime {
     let pricing: @Sendable () async -> ModelPricing
     let fallbackModel: @MainActor () -> String?
 
+    var resetCreditsCheck: CodexResetCreditsCheck?
+    var renewalCheck: CodexRenewalCheck?
+    // A timed-out refresh can answer after a newer one; only the latest request may be held.
+    private var latestResetCreditsRequest = 0
+    private var latestRenewalRequest = 0
+
     init(
         account: ProviderAccount = .makeDefault(providerID: "codex"),
         localHistoryWait: Duration = .seconds(5),
@@ -182,17 +188,30 @@ final class CodexProvider: ProviderRuntime {
         let response = try await fetchUsageWithRetry(accessToken: accessToken, authState: &authState, onDisk: &onDisk)
         // The access token may have rotated during the usage fetch's refresh-and-retry; read the live one.
         let currentToken = authState.auth.tokens?.accessToken ?? accessToken
-        let resetCredits = await fetchResetCreditsBestEffort(
-            accessToken: currentToken,
-            accountID: authState.auth.tokens?.accountID
+        await showMeters(from: response, onDisk: onDisk)
+        // Rejects a bad usage answer before asking for the extras, which can't change that verdict.
+        let plan = try CodexUsageMapper.mapUsageResponse(response, now: now()).plan
+        let accountID = authState.auth.tokens?.accountID
+        async let resetCreditsLoad = fetchResetCreditsBestEffort(
+            accessToken: currentToken, accountID: accountID, usage: response
         )
+        async let renewalLoad = fetchRenewalBestEffort(accessToken: currentToken, accountID: accountID, plan: plan)
+        let (resetCredits, renewal) = await (resetCreditsLoad, renewalLoad)
         var mapped = try CodexUsageMapper.mapUsageResponse(response, resetCredits: resetCredits, now: now())
-        mapped.renewal = await fetchRenewalBestEffort(
-            accessToken: currentToken,
-            accountID: authState.auth.tokens?.accountID
-        )
+        mapped.renewal = renewal
 
         return await snapshot(mapped: mapped)
+    }
+
+    private func showMeters(from response: HTTPResponse, onDisk: CodexAuthState) async {
+        guard let mapped = try? CodexUsageMapper.mapUsageResponse(response, now: now()) else { return }
+        if authStore.expectedIdentity != nil {
+            // An account card must still own the login. Skip Keychain logins: the re-read could prompt.
+            if case .keychain = onDisk.source { return }
+            guard await authStore.isCurrent(onDisk) else { return }
+        }
+        // The reset-credit request decides that row, so it isn't final yet.
+        ProviderRefreshContext.showMeters(mapped.lines.filter { $0.label != "Rate Limit Resets" })
     }
 
     func snapshot(mapped initial: CodexMappedUsage) async -> ProviderSnapshot {
@@ -310,23 +329,52 @@ final class CodexProvider: ProviderRuntime {
     /// refresh: this is supplementary to the usage metrics, so a network error, timeout, or non-2xx just
     /// yields `nil` and the mapper falls back to the count embedded in the usage body. Logged, not thrown —
     /// the user still gets Session/Weekly/Credits even if this endpoint is down.
-    private func fetchRenewalBestEffort(accessToken: String, accountID: String?) async -> SubscriptionRenewal? {
+    private func fetchRenewalBestEffort(
+        accessToken: String, accountID: String?, plan: String?
+    ) async -> SubscriptionRenewal? {
+        let login = Self.loginFingerprint(accessToken: accessToken, accountID: accountID)
+        if let held = heldRenewal(login: login, plan: plan) { return held.renewal }
+        renewalCheck = nil
+        latestRenewalRequest += 1
+        let request = latestRenewalRequest
         do {
             let response = try await usageClient.fetchAccountCheck(accessToken: accessToken, accountID: accountID)
             guard (200..<300).contains(response.statusCode) else {
                 AppLog.warn(LogTag.plugin("codex"), "account check returned HTTP \(response.statusCode); no renewal date")
                 return nil
             }
-            return CodexUsageMapper.renewal(accountCheck: response, accountID: accountID)
+            let renewal = CodexUsageMapper.renewal(accountCheck: response, accountID: accountID)
+            if request == latestRenewalRequest,
+               ProviderParse.jsonObject(response.body)?["accounts"] is [String: Any] {
+                renewalCheck = CodexRenewalCheck(login: login, checkedAt: now(), plan: plan, renewal: renewal)
+            }
+            return renewal
         } catch {
             AppLog.warn(LogTag.plugin("codex"), "account check failed; no renewal date: \(error.localizedDescription)")
             return nil
         }
     }
 
-    private func fetchResetCreditsBestEffort(accessToken: String, accountID: String?) async -> HTTPResponse? {
+    private func fetchResetCreditsBestEffort(
+        accessToken: String, accountID: String?, usage: HTTPResponse
+    ) async -> HTTPResponse? {
+        let login = Self.loginFingerprint(accessToken: accessToken, accountID: accountID)
+        let usageCount = CodexUsageMapper.resetCredits(usage: usage, dedicated: nil)?.count
+        if let held = heldResetCredits(login: login, usageCount: usageCount) { return held }
+        resetCreditsCheck = nil
+        latestResetCreditsRequest += 1
+        let request = latestResetCreditsRequest
         do {
-            return try await usageClient.fetchResetCredits(accessToken: accessToken, accountID: accountID)
+            let response = try await usageClient.fetchResetCredits(accessToken: accessToken, accountID: accountID)
+            // Counts that disagree mean one answer is behind (just after a claim), so ask again next time.
+            if request == latestResetCreditsRequest,
+               let credits = CodexUsageMapper.resetCredits(usage: nil, dedicated: response), credits.count == usageCount {
+                resetCreditsCheck = CodexResetCreditsCheck(
+                    login: login, checkedAt: now(), count: credits.count,
+                    firstExpiry: credits.expiries.first, response: response
+                )
+            }
+            return response
         } catch {
             AppLog.warn(LogTag.plugin("codex"), "reset-credit fetch failed; using usage-body count: \(error.localizedDescription)")
             return nil

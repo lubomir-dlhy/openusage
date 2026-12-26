@@ -85,7 +85,7 @@ private enum TestSigningKey {
 }
 
 private let testKey = TestSigningKey.make()
-private let testPrivateKeyPEM = testKey.pem
+let testPrivateKeyPEM = testKey.pem
 
 // MARK: - Key parsing
 
