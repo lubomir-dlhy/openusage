@@ -442,7 +442,8 @@ final class IncrementalJSONLScannerTests: XCTestCase {
             namespace: "test",
             schemaVersion: schemaVersion,
             directory: directory.appendingPathComponent("cache"),
-            writeDebounce: .milliseconds(1)
+            writeDebounce: .milliseconds(1),
+            minimumWriteInterval: .zero
         )
     }
 

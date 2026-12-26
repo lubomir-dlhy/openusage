@@ -30,6 +30,9 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
     private var identityWaiters: [String: [IdentityWaiter]] = [:]
     private var writeTasks: [String: Task<Void, Never>] = [:]
     private var writeGenerations: [String: Int] = [:]
+    /// Absent until this process has saved an identity once, so a first scan, which can hold the whole
+    /// history, is saved right away.
+    private var lastWrites: [String: ContinuousClock.Instant] = [:]
     private let maxConcurrentParses: Int
     private let logTag: String
     private let parsePermitPool: JSONLParsePermitPool
@@ -391,10 +394,12 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
         let generation = writeGenerations[identity, default: 0] + 1
         writeGenerations[identity] = generation
         writeTasks[identity]?.cancel()
+        let soonest = ContinuousClock.now + persistence.writeDebounce
+        let deadline = lastWrites[identity].map { max(soonest, $0 + persistence.minimumWriteInterval) } ?? soonest
         writeTasks[identity] = Task { [weak self] in
             guard let self else { return }
             do {
-                try await Task.sleep(for: persistence.writeDebounce)
+                try await Task.sleep(until: deadline, clock: .continuous)
             } catch {
                 await self.finishWriteTask(identity: identity, generation: generation)
                 return
@@ -468,6 +473,10 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 dirtyRemovals[identity]?[path] = nil
             }
             invalidPersistenceIdentities.remove(identity)
+            // The writer turns down a log that changed since its scan. If that was all, try after the next scan.
+            if upserts.isEmpty || !result.acceptedUpsertPaths.isEmpty {
+                lastWrites[identity] = .now
+            }
             AppLog.debug(
                 .cache,
                 "persisted \(result.acceptedUpsertPaths.count) changed / \(result.manifest.files.count) retained \(persistence.namespace) log files"
