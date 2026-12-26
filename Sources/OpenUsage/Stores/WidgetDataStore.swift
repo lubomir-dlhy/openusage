@@ -79,6 +79,12 @@ final class WidgetDataStore {
     /// peer contribution can never echo back out and multiply on the next device.
     private(set) var localSnapshots: [String: ProviderSnapshot] = [:]
     var refreshingProviderIDs: Set<String> = []
+    /// Meters a running refresh already has, shown until it ends. Display only: never part of a snapshot,
+    /// so the cache, iCloud, the local API and alerts only ever see finished refreshes.
+    private var earlyMeters: [String: [MetricLine]] = [:]
+    @ObservationIgnored private var earlyMeterTasks: [String: Task<Void, Never>] = [:]
+    /// A refresh that finishes within this never shows early meters, so a fast network draws once.
+    private let earlyMetersDelay: Duration
     /// Wall-clock time the most recent full refresh pass finished. Together with the chosen refresh
     /// cadence it drives the dashboard footer's live "Next update in …" countdown, so the footer reflects
     /// the real schedule instead of a hardcoded value. `nil` until the first pass completes.
@@ -144,6 +150,7 @@ final class WidgetDataStore {
         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         slowProviderRefreshThreshold: TimeInterval = WidgetDataStore.defaultSlowProviderRefreshThreshold,
         providerRefreshTimeout: TimeInterval = WidgetDataStore.defaultProviderRefreshTimeout,
+        earlyMetersDelay: Duration = .milliseconds(250),
         notificationSettings: (@MainActor () -> NotificationSettingsStore)? = nil,
         postNotification: (@MainActor (String, String, String, String) async -> Bool)? = nil,
         providerIdentityKeys: [String: String] = [:],
@@ -161,6 +168,7 @@ final class WidgetDataStore {
         self.monotonicNow = monotonicNow
         self.slowProviderRefreshThreshold = slowProviderRefreshThreshold
         self.providerRefreshTimeout = providerRefreshTimeout
+        self.earlyMetersDelay = earlyMetersDelay
         self.notificationSettings = notificationSettings
         self.postNotification = postNotification
             ?? { idPrefix, title, subtitle, body in
@@ -290,7 +298,7 @@ final class WidgetDataStore {
         let metrics = orderedDescriptors()
             .filter { isProviderEnabled($0.providerID) }
             .compactMap { descriptor -> QuotaNotificationEvaluator.Metric? in
-                let data = data(for: descriptor)
+                let data = data(for: descriptor, includingEarlyMeters: false)
                 guard data.isBounded else { return nil }
                 return QuotaNotificationEvaluator.Metric(
                     key: "\(descriptor.providerID).\(descriptor.id)",
@@ -356,14 +364,18 @@ final class WidgetDataStore {
             return .skipped
         }
         refreshingProviderIDs.insert(providerID)
-        defer { refreshingProviderIDs.remove(providerID) }
+        defer {
+            refreshingProviderIDs.remove(providerID)
+            clearEarlyMeters(for: providerID)
+        }
         let start = monotonicNow()
         // A provider that never returns would otherwise hold the in-flight entry — and the spinner —
         // forever. Past the deadline, stop waiting and treat it as any other failed refresh.
         guard var snapshot = await ProviderRefreshDeadline.snapshot(
             from: provider,
             force: force,
-            timeout: providerRefreshTimeout
+            timeout: providerRefreshTimeout,
+            onMeters: { [weak self] in self?.showEarlyMeters($0, for: providerID) }
         ) else {
             providerErrors[providerID] = "Refresh timed out after \(Int(providerRefreshTimeout))s"
             failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
@@ -424,9 +436,31 @@ final class WidgetDataStore {
             persist: snapshotRebuildDeferrals == 0
         )
         requestSnapshotRebuild()
+        if earlyMeters[providerID] != nil, pendingSnapshotRebuild {
+            // Waiting for the grouped rebuild would drop back to the old numbers first.
+            pendingSnapshotRebuild = false
+            rebuildRenderedSnapshots()
+        }
         if notifyHistoryChange { onLocalHistoryChanged?() }
         AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
         return .refreshed
+    }
+
+    private func showEarlyMeters(_ lines: [MetricLine], for providerID: String) {
+        guard !lines.isEmpty else { return clearEarlyMeters(for: providerID) }
+        earlyMeterTasks[providerID]?.cancel()
+        earlyMeterTasks[providerID] = Task { [weak self, earlyMetersDelay] in
+            try? await Task.sleep(for: earlyMetersDelay)
+            guard let self, !Task.isCancelled else { return }
+            let shown = earlyMeters[providerID] ?? snapshots[providerID]?.lines ?? []
+            guard !lines.allSatisfy(shown.contains) else { return }
+            earlyMeters[providerID] = lines
+        }
+    }
+
+    private func clearEarlyMeters(for providerID: String) {
+        earlyMeterTasks.removeValue(forKey: providerID)?.cancel()
+        if earlyMeters[providerID] != nil { earlyMeters[providerID] = nil }
     }
 
     private func durationMilliseconds(since start: TimeInterval) -> Int {
@@ -667,10 +701,12 @@ final class WidgetDataStore {
         return "Refresh failed"
     }
 
-    func data(for descriptor: WidgetDescriptor) -> WidgetData {
+    func data(for descriptor: WidgetDescriptor, includingEarlyMeters: Bool = true) -> WidgetData {
         var result: WidgetData
-        if let snapshot = snapshots[descriptor.providerID],
-           let line = snapshot.line(label: descriptor.metricLabel),
+        let early = includingEarlyMeters
+            ? earlyMeters[descriptor.providerID]?.first { $0.label == descriptor.metricLabel }
+            : nil
+        if let line = early ?? snapshots[descriptor.providerID]?.line(label: descriptor.metricLabel),
            let data = resolve(line, descriptor: descriptor) {
             result = data
         } else {
