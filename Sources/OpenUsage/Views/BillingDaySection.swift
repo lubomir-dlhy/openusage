@@ -36,7 +36,6 @@ struct BillingDaySection: View {
                 }
                 HStack(spacing: 10) {
                     Text("Billing Day")
-                        .hoverTooltip("Day of the month this subscription bills. Overrides the date the provider reports.")
                     Spacer(minLength: 8)
                     Picker("Billing Day", selection: billingDay) {
                         Text("Not Set").tag(Int?.none)
@@ -50,6 +49,12 @@ struct BillingDaySection: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, density.controlRowPadding)
+                Text("Day of the month this subscription bills. Overrides the date the provider reports.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
             }
             .cardSurface()
         }

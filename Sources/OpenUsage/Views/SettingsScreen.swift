@@ -43,6 +43,8 @@ struct SettingsScreen: View {
 
     /// Drives the Add/Edit account sheet (`nil` = closed).
     @State private var accountEditor: AccountEditorTarget?
+    /// The account whose picked icon couldn't be saved, and what to say under its row.
+    @State private var accountIconError: (accountID: String, message: String)?
 
     /// Providers that support multiple accounts (one credential source per account). Matches the
     /// per-account instantiation in `AppContainer`.
@@ -124,11 +126,11 @@ struct SettingsScreen: View {
             // The dashboard's cross-provider Total Spend card; at least one enabled spend-capable
             // provider must exist, so this toggle can't conjure it up alone.
             row("Show Total Spend") {
-                Toggle("", isOn: $showTotalSpend)
+                Toggle("Show Total Spend", isOn: $showTotalSpend)
                     .settingsSwitchStyle()
             }
             row("Launch at Login") {
-                Toggle("", isOn: Binding(
+                Toggle("Launch at Login", isOn: Binding(
                     get: { launchAtLogin.isEnabled },
                     set: { launchAtLogin.update(to: $0) }
                 ))
@@ -164,7 +166,7 @@ struct SettingsScreen: View {
                 picker($density, options: DensitySetting.allCases, label: \.label)
             }
             row("Reduce Animations") {
-                Toggle("", isOn: $reduceAnimations)
+                Toggle("Reduce Animations", isOn: $reduceAnimations)
                     .settingsSwitchStyle()
             }
             row("Time Format") {
@@ -174,7 +176,7 @@ struct SettingsScreen: View {
             // yields to the system accessibility settings, and to the party easter egg while that's
             // running (the egg drives the look) — either way, see the paused notice below.
             row("Increase Transparency") {
-                Toggle("", isOn: $transparency.increaseTransparency)
+                Toggle("Increase Transparency", isOn: $transparency.increaseTransparency)
                     .settingsSwitchStyle()
                     // Party mode owns the look while it's active, so disable (dim) the toggle to show
                     // it has no effect right now — its stored value resumes once the egg is exited.
@@ -194,11 +196,11 @@ struct SettingsScreen: View {
             // Party Mode off from there clears Drunk Mode too (4 → base).
             if transparency.secretCodeActive {
                 row("Party Mode") {
-                    Toggle("", isOn: $transparency.partyModeActive)
+                    Toggle("Party Mode", isOn: $transparency.partyModeActive)
                         .settingsSwitchStyle()
                 }
                 row("Drunk Mode") {
-                    Toggle("", isOn: $transparency.drunkMode)
+                    Toggle("Drunk Mode", isOn: $transparency.drunkMode)
                         .settingsSwitchStyle()
                 }
                 // The egg yields to the accessibility flags too: when one is on the panel stays
@@ -222,7 +224,7 @@ struct SettingsScreen: View {
             // Off (default) leaves pacing on yellow and red only. On also surfaces projection
             // and the even-pace tick on blue rows.
             row("Always Show Pacing") {
-                Toggle("", isOn: $store.alwaysShowPacing)
+                Toggle("Always Show Pacing", isOn: $store.alwaysShowPacing)
                     .settingsSwitchStyle()
                     .hoverTooltip("Show how you're pacing on every metric, not just ones near their limit")
             }
@@ -233,7 +235,7 @@ struct SettingsScreen: View {
         @Bindable var privacy = container.privacy
         return section("Privacy") {
             row("Hide From Screen Share") {
-                Toggle("", isOn: $privacy.hideUsageWhileScreenSharing)
+                Toggle("Hide From Screen Share", isOn: $privacy.hideUsageWhileScreenSharing)
                     .settingsSwitchStyle()
             }
             Text("While your screen is shared or recorded, the menu bar shows “OpenUsage” instead of your usage.")
@@ -253,12 +255,12 @@ struct SettingsScreen: View {
         if updater.isActive {
             section("Updates") {
                 row("Check Automatically") {
-                    Toggle("", isOn: $updater.automaticallyChecksForUpdates)
+                    Toggle("Check Automatically", isOn: $updater.automaticallyChecksForUpdates)
                         .settingsSwitchStyle()
                         .hoverTooltip("Checks hourly and shows a banner when an update is available.")
                 }
                 row("Beta Updates") {
-                    Toggle("", isOn: $updater.betaChannelEnabled)
+                    Toggle("Beta Updates", isOn: $updater.betaChannelEnabled)
                         .settingsSwitchStyle()
                         .hoverTooltip("Receive pre-release builds before they ship to everyone")
                 }
@@ -331,7 +333,7 @@ struct SettingsScreen: View {
                 .foregroundStyle(.secondary)
                 .hoverTooltip(milestone.tooltip)
             Spacer(minLength: 8)
-            Toggle("", isOn: isOn)
+            Toggle(milestone.settingLabel, isOn: isOn)
                 .settingsSwitchStyle()
         }
         .padding(.horizontal, 12)
@@ -552,7 +554,7 @@ struct SettingsScreen: View {
                 .frame(width: 18, height: 18)
             Text(provider.displayName)
             Spacer(minLength: 8)
-            Toggle("", isOn: Binding(
+            Toggle(provider.displayName, isOn: Binding(
                 get: { container.enablement.isEnabled(provider.id) },
                 set: { container.enablement.setEnabled($0, for: provider.id) }
             ))
@@ -576,6 +578,9 @@ struct SettingsScreen: View {
         return VStack(spacing: 0) {
             ForEach(accounts) { account in
                 accountRow(base: base, account: account)
+                if let accountIconError, accountIconError.accountID == account.id {
+                    inlineNotice(accountIconError.message)
+                }
             }
             addAccountButton(base)
         }
@@ -600,7 +605,7 @@ struct SettingsScreen: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Delete Account")
             }
-            Toggle("", isOn: Binding(
+            Toggle(account.displayName(providerDisplayName: base.displayName), isOn: Binding(
                 get: { container.enablement.isEnabled(account.id) },
                 set: { container.enablement.setEnabled($0, for: account.id) }
             ))
@@ -634,11 +639,13 @@ struct SettingsScreen: View {
             return try AccountIconStore.save(imageAt: url, for: accountID)
         } catch {
             AppLog.error(.config, "account icon save failed for \(accountID): \(error.localizedDescription)")
+            accountIconError = (accountID, "Couldn't use the icon you picked. Try a PNG or JPEG image.")
             return nil
         }
     }
 
     private func saveAccount(target: AccountEditorTarget, label: String?, configDir: String?, colorHex: String?, pickedIconURL: URL?, clearIcon: Bool) {
+        accountIconError = nil
         let accounts = container.configuredAccounts
         if let existing = target.existing {
             var updated = existing

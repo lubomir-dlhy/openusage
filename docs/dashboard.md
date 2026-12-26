@@ -24,20 +24,20 @@ Weekly, Fable, and Credits for Claude; Weekly, Luna Reserve, and Credits for Cod
 Credits always get a column, even when you've tucked them behind the caret. It stays narrow and
 shows compact amounts (`$2.5K`, `62.5K credits`), so the limit bars get the room; hover for the exact
 balance. The card's header adds up
-the last-30-days spend of all its accounts (`$9.4K in 30 days`); hover it for the per-account split. Under each
-account's name you'll see its plan and last-30-days spend, and a line of up to two dates: 💳 with the
-next billing event and how many days are left (`💳 25 Oct  16d`, or `today`) and ↻ with how many limit resets the account has and when the first
-expires (`↻ 2  29 Oct`). The ↻ icon turns yellow when that reset expires within a week and red
-within 48 hours. The billing date shows what happens next: a renewal (💳), a cancelled plan ending
+the last-30-days spend of all its accounts (`$9.4K / 30 days`); hover it for the per-account split. Under each
+account's name you'll see its plan and last-30-days spend, and a line of up to two small tags: 💳 with the
+next billing event and how many days are left (`💳 25 Oct · 16d`, or `today`) and ↻ with how many limit resets the account has and when the first
+expires (`↻ 2 · 29 Oct`). The ↻ icon turns yellow when that reset expires within a week and red
+within 48 hours. The billing tag shows what happens next: a renewal (💳), a cancelled plan ending
 (`Ends 14 Nov`, in orange), or a scheduled plan change (`↓ Plus 14 Nov` for a downgrade, ↑ for an
 upgrade). Claude accounts get one when **Read From Claude Desktop** is turned on in a Claude card's
-Customize page, or from a **Billing Day** you set there; a Billing Day you set overrides any reported date. Hover either one for the details: the full
+Customize page, or from a **Billing Day** you set there; a Billing Day you set overrides any reported date. Hover a tag for the details: the full
 date, how far away it is, and where it came from; or every reset with its exact expiry time and countdown.
 
 Anything that may be cut off has a tooltip: hover an account name for the full name and login, the
 plan line for exact spend, and a cell for the full reading and reset time. When a column is too
 narrow for the full reset time, it shortens (`1d 23h` becomes `1d`) or drops out rather than being cut
-off. Click an account row (marked with a chevron) to unfold the rest of its card (usage trend, spend, links) under the row;
+off. Click an account row (or its small arrow) to unfold the rest of its card (usage trend, spend, links) under the row;
 click the provider's header to open or close all of them. Rows start folded each time the app launches,
 independent of whether that account's card is open in Default density. Right-click a row for the usual Hide, Refresh,
 Rename, and Customize actions, and drag rows to reorder accounts. Default density keeps one card per

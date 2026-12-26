@@ -122,14 +122,17 @@ struct WidgetRowView: View {
                 .fixedSize(horizontal: true, vertical: false)
             meter(state)
                 .frame(minWidth: 40, maxWidth: .infinity)
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    compactWarningGlyph(state)
-                    headlineText
-                        .font(supportingFont)
+            HStack(spacing: 4) {
+                compactWarningGlyph(state)
+                headlineText
+                    .font(supportingFont)
+                if data.compactTrailingText() != nil {
+                    Text("·")
+                        .font(resetFont)
+                        .foregroundStyle(.tertiary)
+                    compactTrailingContext
+                        .font(resetFont)
                 }
-                compactTrailingContext
-                    .font(resetFont)
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)

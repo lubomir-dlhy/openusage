@@ -50,7 +50,10 @@ struct AccountTableCard<Detail: View, Menu: View, RowGesture: Gesture>: View {
                 if row.isExpanded {
                     let shown = Set(columns.compactMap { AccountTable.cell(for: $0, in: row.entries)?.id })
                     detail(row, shown)
-                        .padding(.horizontal, -14)
+                        .padding(.horizontal, -4)
+                        .padding(.top, 2)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.35)))
+                        .padding(.bottom, 2)
                 }
             }
         }
@@ -66,11 +69,15 @@ struct AccountTableCard<Detail: View, Menu: View, RowGesture: Gesture>: View {
                     .frame(width: 14, height: 14)
                 Text(familyName)
                     .font(.system(size: 14, weight: .semibold))
+                Text("\(rows.count) accounts")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
                 if let total = AccountTable.totalLast30Spend(rows.map(\.entries)) {
+                    Text("·").foregroundStyle(.tertiary)
                     (Text(MetricFormatter.number(total, kind: .dollars, style: .tray))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        + Text(" in 30 days")
+                        + Text(" / 30 days")
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary))
                         .hoverTooltip(spendTooltip(total: total))
@@ -172,26 +179,31 @@ private struct AccountTableNameColumn: View {
                     ProgressView().controlSize(.mini)
                 }
             }
-            if row.plan != nil || spend != nil {
-                HStack(spacing: 8) {
-                    if let plan = row.plan {
-                        Text(plan).foregroundStyle(.secondary)
-                    }
-                    if let spend {
-                        (Text(MetricFormatter.number(spend, kind: .dollars, style: .tray))
-                            .fontWeight(.medium).foregroundStyle(.secondary)
-                            + Text("/30d").foregroundStyle(.tertiary))
-                            .layoutPriority(1)
-                    }
-                }
-                .font(.system(size: 11.5))
-                .lineLimit(1)
-                .hoverTooltip(sublineTooltip)
+            if let subline {
+                subline
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+                    .hoverTooltip(sublineTooltip)
             }
         }
     }
 
     private var spend: Double? { AccountTable.last30Spend(in: row.entries) }
+
+    /// "Max 20x · $7.4K/30d", with the amount carrying the weight and the period kept quiet.
+    private var subline: Text? {
+        let amount = spend.map {
+            Text(MetricFormatter.number($0, kind: .dollars, style: .tray)).fontWeight(.medium).foregroundStyle(.secondary)
+                + Text("/30d").foregroundStyle(.tertiary)
+        }
+        let plan = row.plan.map { Text($0).foregroundStyle(.secondary) }
+        switch (plan, amount) {
+        case let (plan?, amount?): return plan + Text(" · ").foregroundStyle(.tertiary) + amount
+        case let (plan?, nil): return plan
+        case let (nil, amount?): return amount
+        case (nil, nil): return nil
+        }
+    }
 
     private var sublineTooltip: String? {
         let parts = [
@@ -202,7 +214,7 @@ private struct AccountTableNameColumn: View {
     }
 }
 
-/// The renewal and reset dates, on one line under the whole row so they never stack.
+/// The renewal and reset tags, on one line under the whole row so they never stack.
 private struct AccountTableChips: View {
     let row: AccountTableRow
 
@@ -210,7 +222,7 @@ private struct AccountTableChips: View {
         let resets = AccountTable.resets(in: row.entries)
         if row.renewal != nil || resets != nil {
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                HStack(spacing: 14) {
+                HStack(spacing: 5) {
                     if let renewal = row.renewal {
                         AccountRenewalChip(renewal: renewal, now: context.date)
                     }
@@ -223,7 +235,7 @@ private struct AccountTableChips: View {
     }
 }
 
-/// An icon with a short date under an account's name; the details live in its tooltip.
+/// A small capsule tag under an account's name; the details live in its tooltip.
 private struct AccountChip: View {
     let icon: String
     let text: String
@@ -232,20 +244,23 @@ private struct AccountChip: View {
     let tooltip: String
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 3) {
             Image(systemName: icon)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(iconStyle)
             Text(text)
                 .foregroundStyle(.secondary)
             if let detail {
-                Text(detail)
+                Text("· " + detail)
                     .foregroundStyle(.tertiary)
             }
         }
         .font(.system(size: 11, weight: .medium))
         .lineLimit(1)
         .fixedSize()
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(.quaternary.opacity(0.6)))
         .hoverTooltip(tooltip)
     }
 }
@@ -315,7 +330,7 @@ private struct AccountRenewalChip: View {
     }
 }
 
-/// "↻ 2  29 Oct": how many limit resets and when the first expires; the icon takes the soonest's
+/// "↻ 2 · 29 Oct": how many limit resets and when the first expires; the icon takes the soonest's
 /// severity color. The tooltip lists every reset.
 private struct AccountResetsChip: View {
     let resets: AccountTable.Resets
@@ -323,10 +338,11 @@ private struct AccountResetsChip: View {
 
     var body: some View {
         let soonest = resets.soonest
+        let text = soonest.map { "\(resets.count) · " + $0.formatted(.dateTime.month(.abbreviated).day()) }
+            ?? "\(resets.count)"
         AccountChip(
             icon: "arrow.counterclockwise",
-            text: "\(resets.count)",
-            detail: soonest?.formatted(.dateTime.month(.abbreviated).day()),
+            text: text,
             iconStyle: soonest.map { Theme.meterFill(WidgetData.expirySeverity(secondsRemaining: $0.timeIntervalSince(now))) }
                 ?? AnyShapeStyle(.secondary),
             tooltip: tooltip
@@ -441,13 +457,11 @@ private struct AccountTableCell: View {
             }
         }
         .hoverTooltip("\(title): " + data.selectedValues.map { MetricFormatter.string(for: $0, style: .full) }
-            .joined(separator: ", "))
+            .joined(separator: " · "))
     }
 
     private func captionText(_ parts: [String]) -> some View {
-        HStack(spacing: 6) {
-            ForEach(Array(parts.enumerated()), id: \.offset) { Text($0.element) }
-        }
+        Text(parts.joined(separator: " · "))
             .font(.system(size: 11))
             .foregroundStyle(.tertiary)
             .lineLimit(1)

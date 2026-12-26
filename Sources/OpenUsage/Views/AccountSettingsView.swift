@@ -59,16 +59,18 @@ struct AccountSettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Config Folder").font(.caption).foregroundStyle(.secondary)
-                    .hoverTooltip("Sets \(envVarName) for this account.")
+                Text("Config Directory").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     Text(configDir.isEmpty ? "Default location" : configDir)
                         .lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(configDir.isEmpty ? Color.secondary : Color.primary)
                     Spacer(minLength: 8)
-                    if !configDir.isEmpty { Button("Use Default") { configDir = "" } }
+                    if !configDir.isEmpty { Button("Clear") { configDir = "" }.buttonStyle(.link) }
                     Button("Choose…") { chooseFolder() }
                 }
+                Text("Sets \(envVarName) for this account. Tip: press ⌘⇧. in the dialog to show hidden folders.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -76,13 +78,16 @@ struct AccountSettingsView: View {
                 HStack(spacing: 10) {
                     iconPreview.frame(width: 22, height: 22)
                     Spacer(minLength: 8)
-                    if hasCustomIcon { Button("Use Default") { pickedIconURL = nil; clearIcon = true } }
                     Button("Choose…") { chooseIcon() }
+                    Button("Default") { pickedIconURL = nil; clearIcon = true }
+                        .disabled(!hasCustomIcon)
                 }
+                Text("PNG recommended; rendered monochrome in the menu bar.")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Total Spend Color").font(.caption).foregroundStyle(.secondary)
+                Text("Chart Color").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     // "Automatic": the provider's brand color / stable fallback hue.
                     swatch(hex: nil, name: "Automatic")
@@ -90,6 +95,8 @@ struct AccountSettingsView: View {
                         swatch(hex: preset.hex, name: preset.name)
                     }
                 }
+                Text("Used for this account in the Total Spend chart.")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 0)
@@ -97,14 +104,14 @@ struct AccountSettingsView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { onCancel() }.keyboardShortcut(.cancelAction)
-                Button(existing == nil ? "Add Account" : "Save") {
+                Button("Save") {
                     onSave(trimmedOrNil(label), trimmedOrNil(configDir), colorHex, pickedIconURL, clearIcon)
                 }
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-        .frame(width: 400, height: 332)
+        .frame(width: 400, height: 404)
     }
 
     /// One selectable color swatch; `nil` is the "Automatic" slot showing the account's current
@@ -159,7 +166,7 @@ struct AccountSettingsView: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
-        panel.message = "Select the \(providerDisplayName) config folder"
+        panel.message = "Select the \(providerDisplayName) config directory"
         panel.prompt = "Choose"
         // Suspend the menu-bar panel's outside-click dismissal so it stays open behind the picker.
         let response = MenuBarPopover.withDismissalSuspended { panel.runModal() }
@@ -172,7 +179,7 @@ struct AccountSettingsView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.png, .jpeg, .tiff, .gif, .bmp, .heic]
-        panel.message = "Choose a PNG image. The menu bar shows it in one color."
+        panel.message = "Choose an icon image (PNG recommended)"
         panel.prompt = "Choose"
         // Suspend the menu-bar panel's outside-click dismissal so it stays open behind the picker.
         let response = MenuBarPopover.withDismissalSuspended { panel.runModal() }
