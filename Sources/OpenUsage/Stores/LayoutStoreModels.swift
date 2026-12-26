@@ -1,6 +1,6 @@
 /// A provider and its placed (visible) widgets, split into Always Visible rows and On Demand rows
 /// behind the dashboard's caret. Drives the grouped dashboard list.
-struct ProviderGroup: Identifiable {
+struct ProviderGroup: Identifiable, Equatable {
     let provider: Provider
     let alwaysShownWidgets: [PlacedWidget]
     let expandedWidgets: [PlacedWidget]
