@@ -307,8 +307,9 @@ final class CursorProvider: ProviderRuntime {
         from history: SpendHistory?, to lines: inout [MetricLine]
     ) async -> ProviderUsageHistory? {
         guard let history else { return nil }
+        let days = history.days
         let pricing = await pricing()
-        let rows = history.days.flatMap { dayStart, day in
+        let rows = days.flatMap { dayStart, day in
             day.models.map { model, tokens in
                 CursorUsageRow(
                     date: dayStart,
