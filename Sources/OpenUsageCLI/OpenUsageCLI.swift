@@ -12,6 +12,8 @@ struct OpenUsageCLI {
                 return
             }
 
+            let signals = stopLoginShellOnSignals()
+            defer { signals.forEach { $0.cancel() } }
             let app = AppBundleLocator.locate()
             if arguments.showVersion {
                 print(app.version.map { "openusage \($0)" } ?? "openusage (development build)")
@@ -39,6 +41,27 @@ struct OpenUsageCLI {
             fail("Unknown provider: \(providerID)", code: 2)
         } catch {
             fail(error.localizedDescription, code: 4)
+        }
+    }
+
+    /// The login shell runs outside the terminal's session, so Ctrl-C and a closed window don't reach it.
+    private static func stopLoginShellOnSignals() -> [any DispatchSourceSignal] {
+        let queue = DispatchQueue(label: "com.openusage.signals", qos: .userInitiated)
+        return [SIGINT, SIGTERM, SIGHUP].compactMap { number in
+            // A handler rather than SIG_IGN, which programs started from here would inherit.
+            let previous = signal(number) { _ in }
+            if previous.map({ unsafeBitCast($0, to: Int.self) }) == unsafeBitCast(SIG_IGN, to: Int.self) {
+                signal(number, SIG_IGN) // For example `nohup`.
+                return nil
+            }
+            let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
+            source.setEventHandler {
+                UsageReader.stopLoginShell()
+                signal(number, SIG_DFL)
+                kill(getpid(), number)
+            }
+            source.activate()
+            return source
         }
     }
 

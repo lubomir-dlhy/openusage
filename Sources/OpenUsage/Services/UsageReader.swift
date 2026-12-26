@@ -71,6 +71,11 @@ public struct UsageReader {
         self.makeProviders = makeProviders
     }
 
+    /// Kills the login shell if a read is still waiting for it, for a caller that is about to exit.
+    public nonisolated static func stopLoginShell() {
+        LoginShellEnvironment.shared.stopCapture()
+    }
+
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
         guard let assemble else {
             return try await read(
@@ -113,7 +118,7 @@ public struct UsageReader {
         // so identity would read one home while the providers' off-main reads (which do trigger it)
         // fetch usage from another. From an interactive terminal the capture is redundant but harmless.
         await Task.detached(priority: .userInitiated) { [shellEnvironment] in
-            _ = shellEnvironment.ensureCaptured()
+            if !shellEnvironment.ensureCaptured() { shellEnvironment.stopCapture() }
         }.value
         let accountAssembly: ProviderAccountAssembly
         // Same shell facts, same accounts: a second pass would only repeat its Keychain reads.

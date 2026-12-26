@@ -114,6 +114,12 @@ struct SystemProcessRunner: ProcessRunning {
         return DispatchQueue(label: "com.openusage.process-drain.\(stream)", qos: .utility)
     }
 
+    /// SIGKILL because an interactive shell ignores SIGTERM. `pid` must lead its own process group.
+    static func killTree(_ pid: Int32) {
+        SystemProcessRunner().terminateProcessTree(rootPID: pid)
+        kill(-pid, SIGKILL)
+    }
+
     private func terminateProcessTree(rootPID: Int32) {
         let children = childPIDs(of: rootPID)
         for child in children {
