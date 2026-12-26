@@ -98,6 +98,9 @@ final class WidgetDataStore {
     /// Per-provider earliest next-probe time after a failure (see `failureRetryBackoff`). Not part of
     /// observable UI state, so it's excluded from `@Observable` tracking.
     @ObservationIgnored private var failureRetryAfter: [String: Date] = [:]
+    /// Bumped when a card is removed or starts reading another login. A fetch only counts while the value
+    /// it started with still holds: account ids are reused, so the id alone can't tell two accounts apart.
+    @ObservationIgnored private var loginGenerations: [String: Int] = [:]
 
     /// Owns the quota pace-notification subsystem (dedup state, fire/deliver decision, trace). This store
     /// just gathers each pass's enabled bounded metrics and delegates.
@@ -213,9 +216,13 @@ final class WidgetDataStore {
     /// only the registry + runtime map are replaced. Snapshots/errors for accounts that no longer exist
     /// are dropped; newly-added accounts are fetched by the caller's follow-up refresh.
     func updateProviders(registry: WidgetRegistry, providers: [ProviderRuntime]) {
+        let previous = providersByID
         self.registry = registry
         self.providersByID = Dictionary(providers.map { ($0.provider.id, $0) }, uniquingKeysWith: { first, _ in first })
         let known = Set(self.providersByID.keys)
+        for (id, old) in previous where !known.contains(id) || providersByID[id]?.loginSource != old.loginSource {
+            forgetAccount(id)
+        }
         snapshots = snapshots.filter { known.contains($0.key) }
         providerErrors = providerErrors.filter { known.contains($0.key) }
         refreshingProviderIDs = refreshingProviderIDs.filter { known.contains($0) }
@@ -223,6 +230,18 @@ final class WidgetDataStore {
         // Paint any newly-added account's last-known cached values immediately (before the refresh lands).
         let cached = cache.loadSnapshots(providerIDs: registry.providers.map(\.id))
         for (id, snap) in cached where snapshots[id] == nil { snapshots[id] = snap }
+    }
+
+    /// Drops everything the card's previous account left behind, its running fetch included.
+    private func forgetAccount(_ id: String) {
+        loginGenerations[id, default: 0] += 1
+        refreshingProviderIDs.remove(id)
+        clearEarlyMeters(for: id)
+        failureRetryAfter[id] = nil
+        providerErrors[id] = nil
+        localSnapshots[id] = nil
+        snapshots[id] = nil
+        cache.remove(providerID: id)
     }
 
     /// Refresh every enabled provider, concurrently — one slow provider never delays the rest.
@@ -363,20 +382,32 @@ final class WidgetDataStore {
             AppLog.debug(.refresh, "cache skip \(providerID) (already in flight)")
             return .skipped
         }
+        let login = loginGenerations[providerID]
         refreshingProviderIDs.insert(providerID)
         defer {
-            refreshingProviderIDs.remove(providerID)
-            clearEarlyMeters(for: providerID)
+            // After an account change these belong to the new account's fetch.
+            if loginGenerations[providerID] == login {
+                refreshingProviderIDs.remove(providerID)
+                clearEarlyMeters(for: providerID)
+            }
         }
         let start = monotonicNow()
         // A provider that never returns would otherwise hold the in-flight entry — and the spinner —
         // forever. Past the deadline, stop waiting and treat it as any other failed refresh.
-        guard var snapshot = await ProviderRefreshDeadline.snapshot(
+        let result = await ProviderRefreshDeadline.snapshot(
             from: provider,
             force: force,
             timeout: providerRefreshTimeout,
-            onMeters: { [weak self] in self?.showEarlyMeters($0, for: providerID) }
-        ) else {
+            onMeters: { [weak self] in
+                guard let self, loginGenerations[providerID] == login else { return }
+                showEarlyMeters($0, for: providerID)
+            }
+        )
+        guard loginGenerations[providerID] == login else {
+            AppLog.info(.refresh, "\(providerID) changed account during its refresh; dropping the old result")
+            return .skipped
+        }
+        guard var snapshot = result else {
             providerErrors[providerID] = "Refresh timed out after \(Int(providerRefreshTimeout))s"
             failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
             AppLog.warn(.refresh, "\(providerID) timed out after \(Int(providerRefreshTimeout))s")
@@ -386,10 +417,6 @@ final class WidgetDataStore {
         // publish that potentially partial snapshot; keep the last-good state exactly as it was.
         guard !Task.isCancelled else {
             AppLog.debug(.refresh, "cancelled \(providerID) refresh; keeping last-good snapshot")
-            return .skipped
-        }
-        guard providersByID[providerID] != nil else {
-            AppLog.debug(.refresh, "\(providerID) was removed during its refresh; dropping the result")
             return .skipped
         }
         let durationMs = durationMilliseconds(since: start)

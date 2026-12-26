@@ -127,6 +127,8 @@ final class ClaudeProvider: ProviderRuntime {
         pendingLaunchSnapshot = snapshot
     }
 
+    var loginSource: String? { authStore.configDirOverride }
+
     func hasLocalCredentials() async -> Bool {
         // Scoped cards answer from footprints only (file existence / keychain attributes) so the
         // every-launch seeding probe can never raise a keychain dialog for an account the user

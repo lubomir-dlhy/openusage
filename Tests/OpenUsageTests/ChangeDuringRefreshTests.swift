@@ -93,6 +93,136 @@ final class ChangeDuringRefreshTests: XCTestCase {
         XCTAssertTrue(store.snapshots.isEmpty)
     }
 
+    func testAReusedAccountIDNeverShowsTheDeletedAccountsNumbers() async {
+        let old = GatedRuntime(id: "claude#1", loginSource: "/work", used: 11)
+        let new = GatedRuntime(id: "claude#1", loginSource: "/private", used: 22)
+        await assertOnlyTheNewAccountIsPublished(old: old, new: new) { store in
+            store.updateProviders(registry: WidgetRegistry(providers: [], descriptors: []), providers: [])
+            store.updateProviders(registry: WidgetRegistry(providers: [new.provider], descriptors: []), providers: [new])
+        }
+    }
+
+    func testAChangedConfigFolderNeverShowsTheOldFoldersNumbers() async {
+        let old = GatedRuntime(id: "claude#1", loginSource: "/work", used: 11)
+        let new = GatedRuntime(id: "claude#1", loginSource: "/private", used: 22)
+        await assertOnlyTheNewAccountIsPublished(old: old, new: new) { store in
+            store.updateProviders(registry: WidgetRegistry(providers: [new.provider], descriptors: []), providers: [new])
+        }
+    }
+
+    func testAnAccountWithANewConfigFolderIsFetchedAtOnceDespiteAFreshCache() async {
+        let old = GatedRuntime(id: "claude#1", loginSource: "/work", used: 11)
+        let new = GatedRuntime(id: "claude#1", loginSource: "/private", used: 22)
+        let store = makeStore([old], defaults: makeDefaults())
+        let first = Task { await store.refreshAll() }
+        await waitUntil { old.refreshCount == 1 }
+        old.finish()
+        await first.value
+        XCTAssertEqual(used(store, "claude#1"), 11)
+
+        store.updateProviders(registry: WidgetRegistry(providers: [new.provider], descriptors: []), providers: [new])
+        XCTAssertNil(store.snapshots["claude#1"], "the old folder belongs to another account")
+        let next = Task { await store.refreshAll() }
+        await waitUntil { new.refreshCount == 1 }
+        new.finish()
+        await next.value
+
+        XCTAssertEqual(used(store, "claude#1"), 22)
+    }
+
+    func testAFailedFetchOfTheOldAccountLeavesNoErrorOnTheNewOne() async {
+        let old = GatedRuntime(id: "claude#1", loginSource: "/work")
+        let new = GatedRuntime(id: "claude#1", loginSource: "/private", used: 22)
+        let store = makeStore([old], defaults: makeDefaults(), timeout: 0.05)
+        let oldRefresh = Task { await store.refresh(providerID: "claude#1") }
+        await waitUntil { old.refreshCount == 1 }
+
+        store.updateProviders(registry: WidgetRegistry(providers: [new.provider], descriptors: []), providers: [new])
+
+        let outcome = await oldRefresh.value
+        XCTAssertEqual(outcome, .skipped)
+        XCTAssertNil(store.errorMessage(for: "claude#1"))
+        old.finish()
+    }
+
+    func testALabelEditKeepsEveryRunningFetch() async {
+        let before = [GatedRuntime(id: "claude#1", loginSource: "/work", used: 11), GatedRuntime(id: "codex", used: 12)]
+        let after = [GatedRuntime(id: "claude#1", loginSource: "/work"), GatedRuntime(id: "codex")]
+        let store = makeStore(before, defaults: makeDefaults())
+        let batch = Task { await store.refreshAll() }
+        await waitUntil { before.allSatisfy { $0.refreshCount == 1 } }
+
+        // Any account edit replaces every runtime.
+        store.updateProviders(registry: WidgetRegistry(providers: after.map(\.provider), descriptors: []), providers: after)
+        await store.refreshAll()
+        XCTAssertEqual(store.refreshingProviderIDs, ["claude#1", "codex"])
+        before.forEach { $0.finish() }
+        await batch.value
+
+        XCTAssertEqual(used(store, "claude#1"), 11)
+        XCTAssertEqual(used(store, "codex"), 12)
+        XCTAssertEqual(after.map(\.refreshCount), [0, 0], "nothing may be fetched twice")
+    }
+
+    func testOnlyTheConfigFolderIsAnAccountsLoginSource() {
+        var account = ProviderAccount(id: "claude#1", providerID: "claude", label: "A", configDir: "/work")
+        let original = ClaudeProvider(account: account).loginSource
+        account.label = "B"
+        account.colorHex = "FF9F0A"
+        XCTAssertEqual(ClaudeProvider(account: account).loginSource, original)
+        account.configDir = "/private"
+        XCTAssertNotEqual(ClaudeProvider(account: account).loginSource, original)
+
+        let codex = ProviderAccount(id: "codex#1", providerID: "codex", label: nil, configDir: "/work")
+        XCTAssertEqual(CodexProvider(account: codex).loginSource, "/work")
+    }
+
+    /// Replaces `old` by `new` in the middle of a batch, then lets `old` finish first.
+    private func assertOnlyTheNewAccountIsPublished(
+        old: GatedRuntime, new: GatedRuntime, change: (WidgetDataStore) -> Void
+    ) async {
+        let id = old.provider.id
+        let defaults = makeDefaults()
+        let store = makeStore([old], defaults: defaults)
+        let batch = Task { await store.refreshAll() }
+        await waitUntil { old.refreshCount == 1 }
+        old.showMeters()
+
+        change(store)
+        let next = Task { await store.refreshAll() }
+        await waitUntil { new.refreshCount == 1 }
+        XCTAssertEqual(new.refreshCount, 1, "the new account must be fetched at once")
+
+        old.showMeters()
+        old.finish()
+        await batch.value
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertNil(shown(store, id), "early meters of the old account")
+        XCTAssertNil(store.snapshots[id])
+        XCTAssertNil(store.localSnapshots[id])
+        XCTAssertNil(ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots").loadSnapshots(providerIDs: [id])[id])
+        XCTAssertTrue(store.refreshingProviderIDs.contains(id), "the mark belongs to the new account's fetch")
+        await store.refreshAll()
+        XCTAssertEqual(new.refreshCount, 1, "nothing may be fetched twice")
+
+        new.finish()
+        await next.value
+        XCTAssertEqual(used(store, id), 22)
+        XCTAssertTrue(store.refreshingProviderIDs.isEmpty)
+    }
+
+    private func used(_ store: WidgetDataStore, _ id: String) -> Double? {
+        guard case .progress(_, let used, _, _, _, _, _)? = store.snapshots[id]?.lines.first else { return nil }
+        return used
+    }
+
+    /// The number the card shows right now, early meters included.
+    private func shown(_ store: WidgetDataStore, _ id: String) -> Double? {
+        let provider = Provider(id: id, displayName: id, icon: .providerMark("codex"))
+        let data = store.data(for: .percent(id: "\(id).session", provider: provider, title: "Session"))
+        return data.hasData ? data.used : nil
+    }
+
     // MARK: - Helpers
 
     private func waitUntil(_ condition: () -> Bool) async {
@@ -109,14 +239,16 @@ final class ChangeDuringRefreshTests: XCTestCase {
     }
 
     private func makeStore(
-        _ runtimes: [GatedRuntime], enablement: ProviderEnablementStore? = nil, defaults: UserDefaults
+        _ runtimes: [GatedRuntime], enablement: ProviderEnablementStore? = nil, defaults: UserDefaults,
+        timeout: TimeInterval = WidgetDataStore.defaultProviderRefreshTimeout
     ) -> WidgetDataStore {
         WidgetDataStore(
             registry: WidgetRegistry(providers: runtimes.map(\.provider), descriptors: []),
             providers: runtimes,
             cache: ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots"),
             defaults: defaults,
-            isProviderEnabled: { enablement?.isEnabled($0) ?? true }
+            isProviderEnabled: { enablement?.isEnabled($0) ?? true },
+            providerRefreshTimeout: timeout, earlyMetersDelay: .zero
         )
     }
 }
@@ -128,18 +260,25 @@ private final class GatedRuntime: ProviderRuntime {
     private var gate: CheckedContinuation<Void, Never>?
     private(set) var refreshCount = 0
 
-    init(id: String) {
+    let loginSource: String?
+    private let used: Double
+    private var reportMeters: (@MainActor @Sendable ([MetricLine]) -> Void)?
+
+    init(id: String, loginSource: String? = nil, used: Double = 42) {
         provider = Provider(id: id, displayName: id, icon: .providerMark("codex"))
+        self.loginSource = loginSource
+        self.used = used
     }
+
+    private var lines: [MetricLine] { [.progress(label: "Session", used: used, limit: 100, format: .percent)] }
 
     func refresh() async -> ProviderSnapshot {
         refreshCount += 1
+        reportMeters = ProviderRefreshContext.onMeters
         await withCheckedContinuation { gate = $0 }
-        return ProviderSnapshot(
-            providerID: provider.id, displayName: provider.displayName,
-            lines: [.progress(label: "Session", used: 42, limit: 100, format: .percent)]
-        )
+        return ProviderSnapshot(providerID: provider.id, displayName: provider.displayName, lines: lines)
     }
 
+    func showMeters() { reportMeters?(lines) }
     func finish() { gate?.resume(); gate = nil }
 }

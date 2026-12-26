@@ -51,10 +51,15 @@ protocol ProviderRuntime: AnyObject {
     /// when the entry's account stamp matched the card's known identity. Providers whose in-memory
     /// fallback state doesn't survive a relaunch can hold it for their first degraded refresh.
     func adoptLaunchSnapshot(_ snapshot: ProviderSnapshot)
+
+    /// The config folder the user picked for this account, `nil` for the default login. When it changes,
+    /// the card belongs to another account and nothing fetched before may be shown for it.
+    var loginSource: String? { get }
 }
 
 extension ProviderRuntime {
     func adoptLaunchSnapshot(_ snapshot: ProviderSnapshot) {}
+    var loginSource: String? { nil }
 }
 
 /// Run a blocking, `Sendable` credential load off the MainActor.

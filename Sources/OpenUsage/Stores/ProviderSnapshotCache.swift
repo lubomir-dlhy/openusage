@@ -137,6 +137,15 @@ struct ProviderSnapshotCache {
         }
     }
 
+    /// Forgets a card whose account was removed or replaced.
+    func remove(providerID: String) {
+        _ = sessionWrites.withLock { $0.remove(providerID) }
+        var payload = loadPayload()
+        guard payload.snapshots.removeValue(forKey: providerID) != nil else { return }
+        payload.producedByIdentityKeys[providerID] = nil
+        save(payload)
+    }
+
     func persistPending() {
         guard hasDeferredWrites.withLock({ pending in
             defer { pending = false }
