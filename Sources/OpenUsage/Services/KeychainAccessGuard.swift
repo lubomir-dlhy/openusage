@@ -8,6 +8,7 @@ import Synchronization
 ///   instead of showing another one.
 /// - macOS doesn't remember Deny. After the user denies or cancels a popup, later reads of that
 ///   service fail without asking, until the user refreshes manually (`forgetDenials()`).
+/// - While the welcome screen connects providers, one operation runs at a time across all services.
 enum KeychainAccessGuard {
     private static let locks = Mutex<[String: NSLock]>([:])
     private static let deniedServices = Mutex<Set<String>>([])
@@ -15,11 +16,16 @@ enum KeychainAccessGuard {
     /// OpenUsage's own popup fail as not allowed. Logins read through `/usr/bin/security` were
     /// saved with it, so reading them doesn't ask.
     private static let popupsHeld = Mutex(false)
+    /// The provider the welcome screen is connecting. `loadOffMainActor` carries it to its thread.
+    @TaskLocal static var connecting: Connecting?
+    /// Stands in for work that lost the task-local, so it still queues while the welcome connects.
+    private static let unknownConnecting = Mutex<Connecting?>(nil)
+    private static let connectLock = NSLock()
     /// A read can outlive the refresh that gave up on it while its popup waits for the user.
     private static let readsInProgress = Mutex(0)
     /// A popup stays open until the user answers. Reads give up well inside the 120-second provider
     /// refresh deadline, so unanswered popups can't pile up blocked threads.
-    private static let readLockWait: TimeInterval = 60
+    static let readLockWait: TimeInterval = 60
 
     static func read(
         service: String,
@@ -37,11 +43,19 @@ enum KeychainAccessGuard {
         if deniedServices.withLock({ $0.contains(service) }) {
             return (errSecAuthFailed, nil)
         }
+        let connecting = Self.connecting ?? unknownConnecting.withLock { $0 }
+        // Counted while still queued, so a provider that hasn't started yet waits for this one.
         readsInProgress.withLock { $0 += 1 }
         defer { readsInProgress.withLock { $0 -= 1 } }
+        if let connecting, !connecting.lock(connectLock) {
+            AppLog.warn(.keychain, "'\(service)' is still waiting on another provider's Keychain popup; skipping")
+            return (errSecInteractionNotAllowed, nil)
+        }
+        defer { if connecting != nil { connectLock.unlock() } }
         let result = read()
         if result.status == errSecAuthFailed || result.status == errSecUserCanceled {
             deniedServices.withLock { _ = $0.insert(service) }
+            connecting?.recordDenial()
             AppLog.warn(.keychain, "access to '\(service)' was denied; not asking again until a manual refresh")
         }
         return result
@@ -53,6 +67,11 @@ enum KeychainAccessGuard {
         let lock = Self.lock(for: service)
         lock.lock()
         defer { lock.unlock() }
+        guard let connecting = Self.connecting ?? unknownConnecting.withLock({ $0 }) else { return write() }
+        readsInProgress.withLock { $0 += 1 }
+        defer { readsInProgress.withLock { $0 -= 1 } }
+        if !connecting.lock(connectLock) { connectLock.lock() }
+        defer { connectLock.unlock() }
         return write()
     }
 
@@ -73,11 +92,52 @@ enum KeychainAccessGuard {
         popupsHeld.withLock { $0 = false }
     }
 
+    static func beginConnecting(wait: TimeInterval) {
+        unknownConnecting.withLock { $0 = Connecting(wait: wait) }
+    }
+
+    static func endConnecting() {
+        unknownConnecting.withLock { $0 = nil }
+    }
+
     /// Waits until every read has returned, so a popup still open from an earlier read isn't joined
     /// by a second one.
     static func waitForReadsToFinish() async {
         while readsInProgress.withLock({ $0 }) > 0 {
             guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+        }
+    }
+
+    /// What happened to one provider's Keychain reads and saves while the welcome screen connected it.
+    final class Connecting: Sendable {
+        private struct State {
+            var waitLeft: TimeInterval
+            var wasDenied = false
+            var gaveUp = false
+        }
+        private let state: Mutex<State>
+
+        init(wait: TimeInterval) {
+            state = Mutex(State(waitLeft: wait))
+        }
+
+        var wasDenied: Bool { state.withLock { $0.wasDenied } }
+        /// Another provider's popup stayed open too long, so this one's result can't be trusted.
+        var gaveUp: Bool { state.withLock { $0.gaveUp } }
+
+        fileprivate func recordDenial() {
+            state.withLock { $0.wasDenied = true }
+        }
+
+        /// The wait is one budget for the whole connect: waiting uses up the provider's refresh deadline.
+        fileprivate func lock(_ lock: NSLock) -> Bool {
+            let start = Date()
+            let locked = lock.lock(before: start.addingTimeInterval(state.withLock { $0.waitLeft }))
+            state.withLock {
+                $0.waitLeft = max(0, $0.waitLeft - Date().timeIntervalSince(start))
+                if !locked { $0.gaveUp = true }
+            }
+            return locked
         }
     }
 

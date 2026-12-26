@@ -1,4 +1,5 @@
 import Security
+import Synchronization
 import XCTest
 @testable import OpenUsage
 
@@ -63,20 +64,164 @@ final class FirstLaunchSetupTests: XCTestCase {
         XCTAssertTrue(detected)
     }
 
-    func testConnectTurnsOnEveryCardOneRefreshAtATime() async {
+    func testConnectTurnsOnEveryCardAndTakesOneProvidersCardsInTurn() async {
         let log = RefreshLog()
-        let (setup, enablement) = makeSetup(cards: ["claude", "claude@ab12cd34", "codex"].map { id in
+        let (setup, enablement) = makeSetup(cards: ["claude", "claude@ab12cd34"].map { id in
             StubRuntime(id) { await log.record(id) }
         })
         await setup.detect()
 
         await setup.connectSelected()
 
-        XCTAssertEqual(enablement.enabledIDs, ["claude", "claude@ab12cd34", "codex"])
-        XCTAssertEqual(setup.choices.map(\.connection), [.connected, .connected])
+        XCTAssertEqual(enablement.enabledIDs, ["claude", "claude@ab12cd34"])
+        XCTAssertEqual(setup.choices.map(\.connection), [.connected])
         XCTAssertEqual(log.events, [
-            "start claude", "end claude", "start claude@ab12cd34", "end claude@ab12cd34", "start codex", "end codex",
-        ], "overlapping refreshes could put up two Keychain popups at once")
+            "start claude", "end claude", "start claude@ab12cd34", "end claude@ab12cd34",
+        ], "one provider's cards can share a login")
+    }
+
+    func testSlowProviderDoesNotHoldUpTheOthers() async {
+        let codexDone = expectation(description: "codex connected")
+        let (setup, enablement) = makeSetup(cards: [
+            StubRuntime("claude") {
+                await self.fulfillment(of: [codexDone], timeout: 5)
+                return nil
+            },
+            StubRuntime("codex") {
+                codexDone.fulfill()
+                return nil
+            },
+        ])
+        await setup.detect()
+
+        await setup.connectSelected()
+
+        XCTAssertEqual(setup.choices.map(\.connection), [.connected, .connected])
+        XCTAssertEqual(enablement.enabledIDs, ["claude", "codex"])
+    }
+
+    /// Each provider reads its login twice and saves it once, like a fallback or a renewed token.
+    func testConnectNeverHasTwoKeychainOperationsOpen() async {
+        let items = CountingItemAccessor()
+        let keychain = SecurityKeychainAccessor(itemAccessor: items)
+        let (setup, _) = makeSetup(cards: ["claude", "codex", "cursor", "copilot"].map { id in
+            StubRuntime(id) {
+                for _ in 0..<2 {
+                    _ = await loadOffMainActor { try? keychain.readGenericPassword(service: "Welcome \(id)") }
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+                await loadOffMainActor { try? keychain.writeGenericPassword(service: "Welcome \(id)", value: "new") }
+                return nil
+            }
+        })
+        await setup.detect()
+
+        await setup.connectSelected()
+
+        XCTAssertEqual(items.counts.total, 12)
+        XCTAssertEqual(items.counts.most, 1, "two operations at once could put up two Keychain popups")
+    }
+
+    func testDenyIsBlamedOnTheProviderThatAsked() async {
+        let keychain = SecurityKeychainAccessor(itemAccessor: DenyingItemAccessor())
+        let denied = expectation(description: "claude was denied")
+        let (setup, enablement) = makeSetup(cards: [
+            StubRuntime("claude") {
+                _ = await loadOffMainActor { try? keychain.readGenericPassword(service: "Denied Overlap Login") }
+                denied.fulfill()
+                return "Not logged in."
+            },
+            StubRuntime("codex") {
+                await self.fulfillment(of: [denied], timeout: 5)
+                return "Session expired. Sign in again."
+            },
+        ])
+        await setup.detect()
+
+        await setup.connectSelected()
+
+        XCTAssertEqual(setup.choices.map(\.connection), [
+            .failed(FirstLaunchSetup.accessDeniedMessage), .failed("Session expired. Sign in again."),
+        ])
+        XCTAssertEqual(enablement.enabledIDs, [])
+    }
+
+    func testLoginThatGaveUpBehindAnotherPopupIsTriedAgain() async {
+        let popup = OpenPopupItemAccessor()
+        let blocked = SecurityKeychainAccessor(itemAccessor: popup)
+        let plain = SecurityKeychainAccessor(itemAccessor: CountingItemAccessor())
+        let codexStarted = expectation(description: "codex started")
+        var codexReads: [Bool] = []
+        let (setup, enablement) = makeSetup(cards: [
+            StubRuntime("claude") {
+                await self.fulfillment(of: [codexStarted], timeout: 5)
+                return await loadOffMainActor {
+                    (try? blocked.readGenericPassword(service: "Slow Welcome Popup")) == nil ? "Not logged in." : nil
+                }
+            },
+            StubRuntime("codex") {
+                if codexReads.isEmpty {
+                    codexStarted.fulfill()
+                    await popup.waitUntilShown()
+                }
+                let found = await loadOffMainActor {
+                    (try? plain.readGenericPassword(service: "Waiting Welcome Login")) != nil
+                }
+                codexReads.append(found)
+                if codexReads.count == 1 { popup.answer() }
+                return found ? nil : "Not logged in."
+            },
+        ], loginWait: 0.05)
+        await setup.detect()
+
+        await setup.connectSelected()
+
+        XCTAssertEqual(codexReads, [false, true])
+        XCTAssertEqual(setup.choices.map(\.connection), [.connected, .connected])
+        XCTAssertEqual(enablement.enabledIDs, ["claude", "codex"])
+    }
+
+    func testCancelledConnectLeavesUnfinishedProvidersOff() async {
+        let started = expectation(description: "codex started")
+        let (setup, enablement) = makeSetup(cards: [
+            StubRuntime("claude"),
+            StubRuntime("codex") {
+                started.fulfill()
+                try? await Task.sleep(for: .seconds(30))
+                return nil
+            },
+        ])
+        await setup.detect()
+
+        let connecting = Task { await setup.connectSelected() }
+        await fulfillment(of: [started], timeout: 5)
+        while setup.choices[0].connection != .connected { await Task.yield() }
+        connecting.cancel()
+        await connecting.value
+
+        XCTAssertEqual(setup.choices.map(\.connection), [.connected, .notChecked])
+        XCTAssertEqual(enablement.enabledIDs, ["claude"])
+        XCTAssertFalse(setup.isConnecting)
+    }
+
+    func testRetryOnlyRefreshesWhatFailed() async {
+        let log = RefreshLog()
+        var codexFails = true
+        let (setup, _) = makeSetup(cards: [
+            StubRuntime("claude") { await log.record("claude") },
+            StubRuntime("codex") {
+                defer { codexFails = false }
+                return codexFails ? "Offline." : nil
+            },
+        ])
+        await setup.detect()
+
+        await setup.connectSelected()
+        XCTAssertEqual(setup.choices.map(\.connection), [.connected, .failed("Offline.")])
+        await setup.connectSelected()
+
+        XCTAssertEqual(setup.choices.map(\.connection), [.connected, .connected])
+        XCTAssertEqual(log.events, ["start claude", "end claude"])
     }
 
     func testFailedCardGoesBackOffAndShowsWhy() async {
@@ -111,29 +256,38 @@ final class FirstLaunchSetupTests: XCTestCase {
     func testPopupLeftOpenPastTheRefreshDeadlineHoldsTheNextProvider() async throws {
         let popup = OpenPopupItemAccessor()
         let keychain = SecurityKeychainAccessor(itemAccessor: popup)
-        let log = RefreshLog()
+        let shown = expectation(description: "popup shown")
+        let items = CountingItemAccessor()
+        let codexKeychain = SecurityKeychainAccessor(itemAccessor: items)
         let (setup, _) = makeSetup(cards: [
             StubRuntime("claude") {
                 DispatchQueue.global().async { _ = try? keychain.readGenericPassword(service: "Open Welcome Popup") }
                 await popup.waitUntilShown()
+                shown.fulfill()
                 return "Timed out."
             },
-            StubRuntime("codex") { await log.record("codex") },
+            StubRuntime("codex") {
+                await self.fulfillment(of: [shown], timeout: 5)
+                _ = await loadOffMainActor { try? codexKeychain.readGenericPassword(service: "Next Welcome Login") }
+                return nil
+            },
         ])
         await setup.detect()
 
         let connecting = Task { await setup.connectSelected() }
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(log.events, [], "a second popup must not open while the first is still up")
+        XCTAssertEqual(items.counts.total, 0, "a second popup must not open while the first is still up")
         popup.answer()
         await connecting.value
 
-        XCTAssertEqual(log.events, ["start codex", "end codex"])
+        XCTAssertEqual(items.counts.total, 1)
     }
 
     // MARK: - Helpers
 
-    private func makeSetup(cards: [StubRuntime]) -> (FirstLaunchSetup, ProviderEnablementStore) {
+    private func makeSetup(
+        cards: [StubRuntime], loginWait: TimeInterval = 60
+    ) -> (FirstLaunchSetup, ProviderEnablementStore) {
         let enablement = ProviderEnablementStore(defaults: makeScratchDefaults("FirstLaunchSetup"))
         enablement.seedEnabledProviders([])
         let defaults = makeScratchDefaults("FirstLaunchSetup.Cache")
@@ -148,7 +302,8 @@ final class FirstLaunchSetupTests: XCTestCase {
             providers: cards.map(\.provider).filter { ProviderAccountID.family(of: $0.id) == $0.id },
             cards: cards,
             enablement: enablement,
-            dataStore: dataStore
+            dataStore: dataStore,
+            loginWait: loginWait
         )
         return (setup, enablement)
     }
@@ -195,6 +350,41 @@ private struct UnreadableKeychain: KeychainAccessing {
     func writeGenericPassword(service: String, value: String) throws {}
 
     func genericPasswordExists(service: String) -> Bool? { true }
+}
+
+/// Counts Keychain operations and how many were open at once.
+private final class CountingItemAccessor: SecurityItemAccessing, Sendable {
+    private let state = Mutex((open: 0, most: 0, total: 0))
+    var counts: (open: Int, most: Int, total: Int) { state.withLock { $0 } }
+
+    private func operation() {
+        state.withLock {
+            $0.open += 1
+            $0.total += 1
+            $0.most = max($0.most, $0.open)
+        }
+        Thread.sleep(forTimeInterval: 0.01)
+        state.withLock { $0.open -= 1 }
+    }
+
+    func readGenericPasswordData(service: String, account: String?) -> (status: OSStatus, data: Data?) {
+        operation()
+        return (errSecSuccess, Data("login".utf8))
+    }
+
+    func firstGenericPasswordAccount(service: String) -> (status: OSStatus, account: String?) {
+        (errSecSuccess, "me")
+    }
+
+    func updateGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
+        operation()
+        return errSecSuccess
+    }
+
+    func addGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
+        operation()
+        return errSecSuccess
+    }
 }
 
 private struct DenyingItemAccessor: SecurityItemAccessing {

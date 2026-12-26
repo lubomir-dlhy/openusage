@@ -6,7 +6,7 @@ How OpenUsage decides which providers start on, what happens when an update adds
 
 A fresh install starts with no providers on and opens a welcome screen. It looks for sign-ins already on your Mac — an existing local login, saved API key, or supported environment variable — without contacting any provider or asking for Keychain access. The providers it finds are preselected; **Show All** lists the rest. A Claude desktop or Codex sign-in that macOS hasn't shared with OpenUsage yet still counts as found.
 
-Click **Connect Selected** to turn the selected providers on. They connect one at a time, so at most one macOS access dialog is open at once; choosing **Always Allow** lets later updates read that sign-in without asking again. A provider that can't connect stays off and shows why, with **Retry**. **Open Dashboard** continues with what connected, and scheduled updates start from there.
+Click **Connect Selected** to turn the selected providers on. They connect at the same time, so a slow one doesn't hold up the rest, but at most one macOS access dialog is open at once. A provider that waits more than a minute behind another's dialog starts over once that dialog is answered. Choosing **Always Allow** lets later updates read that sign-in without asking again. A provider that can't connect stays off and shows why, with **Retry**. **Open Dashboard** continues with what connected, and scheduled updates start from there.
 
 **Skip for Now** opens the dashboard with nothing on; turn providers on later in **Customize**. Closing the welcome window quits OpenUsage, and the welcome screen returns on the next launch. See [Dashboard § First launch](dashboard.md#first-launch) for how the dashboard presents this.
 

@@ -55,15 +55,23 @@ extension ProviderRuntime {
 /// queue, and so its own thread: Swift's shared pool has only about one thread per core, so a few loads
 /// waiting on popups, or a cold log scan, would hold up every other provider's login.
 func loadOffMainActor<T: Sendable>(_ load: @escaping @Sendable () -> T) async -> T {
-    await withCheckedContinuation { continuation in
-        makeBlockingLoadQueue().async { continuation.resume(returning: load()) }
+    let connecting = KeychainAccessGuard.connecting
+    return await withCheckedContinuation { continuation in
+        makeBlockingLoadQueue().async {
+            continuation.resume(returning: KeychainAccessGuard.$connecting.withValue(connecting, operation: load))
+        }
     }
 }
 
 /// Throwing counterpart for blocking credential reads that distinguish absence from access failure.
 func loadOffMainActor<T: Sendable>(_ load: @escaping @Sendable () throws -> T) async throws -> T {
-    try await withCheckedThrowingContinuation { continuation in
-        makeBlockingLoadQueue().async { continuation.resume(with: Result(catching: load)) }
+    let connecting = KeychainAccessGuard.connecting
+    return try await withCheckedThrowingContinuation { continuation in
+        makeBlockingLoadQueue().async {
+            continuation.resume(with: Result {
+                try KeychainAccessGuard.$connecting.withValue(connecting, operation: load)
+            })
+        }
     }
 }
 
