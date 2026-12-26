@@ -376,6 +376,10 @@ final class WidgetDataStore {
             AppLog.debug(.refresh, "cancelled \(providerID) refresh; keeping last-good snapshot")
             return .skipped
         }
+        guard providersByID[providerID] != nil else {
+            AppLog.debug(.refresh, "\(providerID) was removed during its refresh; dropping the result")
+            return .skipped
+        }
         let durationMs = durationMilliseconds(since: start)
         if TimeInterval(durationMs) >= slowProviderRefreshThreshold * 1000 {
             AppLog.warn(
@@ -439,6 +443,14 @@ final class WidgetDataStore {
     /// retry until the 5-minute heartbeat). The periodic loop never calls this — only the user action does.
     func clearFailureBackoff(for providerID: String) {
         failureRetryAfter[providerID] = nil
+    }
+
+    /// Clears the backoff for a provider that was just turned on. While a batch is running it also fetches
+    /// the provider now, because the refresh loop only picks up the change once the whole batch is done.
+    func providerWasEnabled(_ providerID: String) {
+        clearFailureBackoff(for: providerID)
+        guard snapshotRebuildDeferrals > 0 else { return }
+        Task { await refresh(providerID: providerID) }
     }
 
     /// Rebuild the in-memory union immediately after a provider toggle. Local cached data remains
