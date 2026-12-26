@@ -59,8 +59,14 @@ final class OpenRouterProvider: ProviderRuntime {
         // Both endpoints are fetched independently and mapped from whatever succeeds. `/credits` carries
         // the balance and `/key` the tier + period spend; OpenRouter gates some endpoints to specific key
         // types, so one returning 403 must not blank out the data the other returned.
-        let credits = await load { try await usageClient.fetchCredits(apiKey: auth.apiKey) }
-        let key = await load { try await usageClient.fetchKey(apiKey: auth.apiKey) }
+        let client = usageClient
+        async let creditsLoad = Self.load { try await client.fetchCredits(apiKey: auth.apiKey) }
+        async let keyLoad = Self.load { try await client.fetchKey(apiKey: auth.apiKey) }
+        let credits = await creditsLoad
+        if case .success(let data) = credits {
+            ProviderRefreshContext.showMeters(OpenRouterUsageMapper.creditsLines(from: data))
+        }
+        let key = await keyLoad
 
         var lines: [MetricLine] = []
         var plan: String?
@@ -89,7 +95,7 @@ final class OpenRouterProvider: ProviderRuntime {
 
     /// Run one endpoint call and classify the outcome: a parsed data object on 2xx, an auth failure on
     /// 401/403, or a typed failure for any other non-2xx, transport error, or unparsable body.
-    private func load(_ call: () async throws -> HTTPResponse) async -> EndpointResult {
+    private nonisolated static func load(_ call: @Sendable () async throws -> HTTPResponse) async -> sending EndpointResult {
         do {
             let response = try await call()
             if response.statusCode == 401 || response.statusCode == 403 { return .authFailure }

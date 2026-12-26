@@ -54,8 +54,14 @@ final class ZAIProvider: ProviderRuntime {
         // The quota endpoint is required; the subscription endpoint is best-effort (plan name only),
         // so a failure there must not blank out the meters. Both are fetched, and whatever the quota
         // returns is mapped alongside the plan name if the subscription succeeded.
-        let quota = await load { try await usageClient.fetchQuota(apiKey: auth.apiKey) }
-        let subscription = await loadOptional { try await usageClient.fetchSubscription(apiKey: auth.apiKey) }
+        let client = usageClient
+        async let quotaLoad = Self.load { try await client.fetchQuota(apiKey: auth.apiKey) }
+        async let subscriptionLoad = Self.loadOptional { try await client.fetchSubscription(apiKey: auth.apiKey) }
+        let quota = await quotaLoad
+        if case .success(let body) = quota, let lines = try? ZAIUsageMapper.mapQuota(body) {
+            ProviderRefreshContext.showMeters(lines)
+        }
+        let subscription = await subscriptionLoad
 
         switch quota {
         case .success(let body):
@@ -80,7 +86,7 @@ final class ZAIProvider: ProviderRuntime {
 
     /// Run the required quota call and classify the outcome: the body on 2xx, an auth failure on
     /// 401/403, or a typed failure for any other non-2xx, transport error, or empty body.
-    private func load(_ call: () async throws -> HTTPResponse) async -> QuotaResult {
+    private nonisolated static func load(_ call: @Sendable () async throws -> HTTPResponse) async -> QuotaResult {
         do {
             let response = try await call()
             if response.statusCode == 401 || response.statusCode == 403 { return .authFailure }
@@ -97,7 +103,7 @@ final class ZAIProvider: ProviderRuntime {
     /// Run the optional subscription call — never throws into the snapshot: a transport error, a
     /// non-2xx, or an auth failure all just mean "no plan name this refresh". Returns just the body
     /// (the only thing the mapper consumes); the outcome is otherwise discarded.
-    private func loadOptional(_ call: () async throws -> HTTPResponse) async -> Data? {
+    private nonisolated static func loadOptional(_ call: @Sendable () async throws -> HTTPResponse) async -> Data? {
         do {
             let response = try await call()
             guard (200..<300).contains(response.statusCode) else { return nil }
@@ -115,7 +121,7 @@ extension ZAIProvider: APIKeyManaging {
     func deleteAPIKey() throws { try authStore.deleteAPIKey() }
 }
 
-private enum QuotaResult {
+private enum QuotaResult: Sendable {
     case success(Data)
     case authFailure
     case failed(ZAIUsageError)

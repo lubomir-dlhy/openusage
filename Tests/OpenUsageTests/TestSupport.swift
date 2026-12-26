@@ -271,10 +271,15 @@ struct FakeEnvironment: EnvironmentReading {
 }
 
 final class FakeFiles: TextFileAccessing, @unchecked Sendable {
-    var files: [String: String]
+    /// Locked because a provider can have several requests in flight, and their handlers write here.
+    private let storage: OSAllocatedUnfairLock<[String: String]>
+    var files: [String: String] {
+        get { storage.withLock { $0 } }
+        set { storage.withLock { $0 = newValue } }
+    }
 
     init(_ files: [String: String] = [:]) {
-        self.files = files
+        storage = OSAllocatedUnfairLock(initialState: files)
     }
 
     func exists(_ path: String) -> Bool {
@@ -286,11 +291,11 @@ final class FakeFiles: TextFileAccessing, @unchecked Sendable {
     }
 
     func writeText(_ path: String, _ text: String) throws {
-        files[path] = text
+        storage.withLock { $0[path] = text }
     }
 
     func remove(_ path: String) throws {
-        files.removeValue(forKey: path)
+        storage.withLock { _ = $0.removeValue(forKey: path) }
     }
 }
 
@@ -376,14 +381,15 @@ final class ServiceKeychain: KeychainAccessing, @unchecked Sendable {
 
 final class FakeHTTPClient: HTTPClient, @unchecked Sendable {
     var response: HTTPResponse
-    var requests: [HTTPRequest] = []
+    private let requestsLock = OSAllocatedUnfairLock(initialState: [HTTPRequest]())
+    var requests: [HTTPRequest] { requestsLock.withLock { $0 } }
 
     init(response: HTTPResponse) {
         self.response = response
     }
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
-        requests.append(request)
+        requestsLock.withLock { $0.append(request) }
         return response
     }
 }

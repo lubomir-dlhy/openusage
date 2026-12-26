@@ -182,17 +182,28 @@ final class CodexProvider: ProviderRuntime {
         let response = try await fetchUsageWithRetry(accessToken: accessToken, authState: &authState, onDisk: &onDisk)
         // The access token may have rotated during the usage fetch's refresh-and-retry; read the live one.
         let currentToken = authState.auth.tokens?.accessToken ?? accessToken
-        let resetCredits = await fetchResetCreditsBestEffort(
-            accessToken: currentToken,
-            accountID: authState.auth.tokens?.accountID
-        )
+        await showMeters(from: response, onDisk: onDisk)
+        // Rejects a bad usage answer before asking for the extras, which can't change that verdict.
+        _ = try CodexUsageMapper.mapUsageResponse(response, now: now())
+        let accountID = authState.auth.tokens?.accountID
+        async let resetCreditsLoad = fetchResetCreditsBestEffort(accessToken: currentToken, accountID: accountID)
+        async let renewalLoad = fetchRenewalBestEffort(accessToken: currentToken, accountID: accountID)
+        let (resetCredits, renewal) = await (resetCreditsLoad, renewalLoad)
         var mapped = try CodexUsageMapper.mapUsageResponse(response, resetCredits: resetCredits, now: now())
-        mapped.renewal = await fetchRenewalBestEffort(
-            accessToken: currentToken,
-            accountID: authState.auth.tokens?.accountID
-        )
+        mapped.renewal = renewal
 
         return await snapshot(mapped: mapped)
+    }
+
+    private func showMeters(from response: HTTPResponse, onDisk: CodexAuthState) async {
+        guard let mapped = try? CodexUsageMapper.mapUsageResponse(response, now: now()) else { return }
+        if authStore.expectedIdentity != nil {
+            // An account card must still own the login. Skip Keychain logins: the re-read could prompt.
+            if case .keychain = onDisk.source { return }
+            guard await authStore.isCurrent(onDisk) else { return }
+        }
+        // The reset-credit request decides that row, so it isn't final yet.
+        ProviderRefreshContext.showMeters(mapped.lines.filter { $0.label != "Rate Limit Resets" })
     }
 
     func snapshot(mapped initial: CodexMappedUsage) async -> ProviderSnapshot {
