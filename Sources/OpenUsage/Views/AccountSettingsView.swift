@@ -21,8 +21,10 @@ struct AccountSettingsView: View {
     @State private var clearIcon: Bool
 
     /// Preset chart tints offered as swatches (system accent hues); "Automatic" clears the override.
-    private static let colorPresets: [String] = [
-        "DE7356", "FF9F0A", "FFD60A", "34C759", "30B0C7", "0A84FF", "5856D6", "A855F7", "FF2D55", "A2845E"
+    private static let colorPresets: [(hex: String, name: String)] = [
+        ("DE7356", "Terracotta"), ("FF9F0A", "Orange"), ("FFD60A", "Yellow"), ("34C759", "Green"),
+        ("30B0C7", "Teal"), ("0A84FF", "Blue"), ("5856D6", "Indigo"), ("A855F7", "Purple"),
+        ("FF2D55", "Pink"), ("A2845E", "Brown")
     ]
 
     init(
@@ -68,6 +70,7 @@ struct AccountSettingsView: View {
                 }
                 Text("Sets \(envVarName) for this account. Tip: press ⌘⇧. in the dialog to show hidden folders.")
                     .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -77,6 +80,7 @@ struct AccountSettingsView: View {
                     Spacer(minLength: 8)
                     Button("Choose…") { chooseIcon() }
                     Button("Default") { pickedIconURL = nil; clearIcon = true }
+                        .disabled(!hasCustomIcon)
                 }
                 Text("PNG recommended; rendered monochrome in the menu bar.")
                     .font(.caption2).foregroundStyle(.secondary)
@@ -86,9 +90,9 @@ struct AccountSettingsView: View {
                 Text("Chart Color").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     // "Automatic": the provider's brand color / stable fallback hue.
-                    swatch(hex: nil)
-                    ForEach(Self.colorPresets, id: \.self) { preset in
-                        swatch(hex: preset)
+                    swatch(hex: nil, name: "Automatic")
+                    ForEach(Self.colorPresets, id: \.hex) { preset in
+                        swatch(hex: preset.hex, name: preset.name)
                     }
                 }
                 Text("Used for this account in the Total Spend chart.")
@@ -107,12 +111,12 @@ struct AccountSettingsView: View {
             }
         }
         .padding(20)
-        .frame(width: 400, height: 390)
+        .frame(width: 400, height: 404)
     }
 
     /// One selectable color swatch; `nil` is the "Automatic" slot showing the account's current
     /// automatic tint with a slash to read as "no override".
-    private func swatch(hex: String?) -> some View {
+    private func swatch(hex: String?, name: String) -> some View {
         let isSelected = colorHex == hex
         let fill = hex.flatMap(TotalSpendPalette.parseHex)
             ?? TotalSpendPalette.color(for: existing?.id ?? providerID)
@@ -133,7 +137,12 @@ struct AccountSettingsView: View {
             .frame(width: 26, height: 26)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(hex == nil ? "Automatic color" : "Color \(hex!)")
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var hasCustomIcon: Bool {
+        pickedIconURL != nil || (!clearIcon && existing?.iconFileName != nil)
     }
 
     @ViewBuilder private var iconPreview: some View {

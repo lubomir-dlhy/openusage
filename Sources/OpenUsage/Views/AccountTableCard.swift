@@ -135,6 +135,7 @@ struct AccountTableCard<Detail: View, Menu: View, RowGesture: Gesture>: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture { onToggle(row.id) }
+        .accessibilityAddTraits(.isButton)
         .opacity(activeRowID == row.id ? 0 : 1)
         .highPriorityGesture(rowGesture(row.group))
         .contextMenu { menu(row.group) }
@@ -154,6 +155,15 @@ private struct AccountTableNameColumn: View {
                     .minimumScaleFactor(0.8)
                     .truncationMode(.middle)
                     .hoverTooltip(row.fullName)
+                    .overlay(alignment: .leading) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
+                            .frame(width: 8)
+                            .offset(x: -9)
+                            .accessibilityHidden(true)
+                    }
                 if let notice = row.notice {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 10))
