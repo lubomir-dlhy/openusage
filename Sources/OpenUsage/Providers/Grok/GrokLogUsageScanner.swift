@@ -51,7 +51,7 @@ actor GrokLogUsageScanner {
             .filter { URL(fileURLWithPath: $0.path).lastPathComponent == "updates.jsonl" }
 
         guard !files.isEmpty else {
-            _ = await scanner.items(from: [], since: since, cacheIdentity: identity, parse: Self.parseFile)
+            _ = await scanner.items(from: [], since: since, cacheIdentity: identity, tailParser: .stateless(Self.parseFile))
             return nil
         }
 
@@ -59,7 +59,7 @@ actor GrokLogUsageScanner {
             from: files,
             since: since,
             cacheIdentity: identity,
-            parse: Self.parseFile
+            tailParser: .stateless(Self.parseFile)
         ), !Task.isCancelled else { return nil }
         return Self.aggregate(entries: Self.dedup(entries), since: since, pricing: pricing)
     }
@@ -77,7 +77,7 @@ actor GrokLogUsageScanner {
     static func parseFile(_ data: Data) -> [Entry] {
         let completedTurnMarker = Data("turn_completed".utf8)
         var entries: [Entry] = []
-        for line in data.split(separator: UInt8(ascii: "\n")) {
+        for line in data.jsonlLines() {
             guard line.range(of: completedTurnMarker) != nil,
                   let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
             else { continue }

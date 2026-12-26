@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import OpenUsage
 
-/// Phase 3: per-account layout defaults + enablement. A newly-added account is seeded with its provider's
+/// Per-account layout defaults + enablement. A newly-added account is seeded with its provider's
 /// default metrics/pins (account-scoped), single-account installs are unchanged, and enable/disable +
 /// ordering work per account id.
 @MainActor
@@ -73,6 +73,31 @@ struct AccountLayoutTests {
         #expect(placed.contains("claude#1.session"))   // added account seeded live
         #expect(layout.providerOrder.contains("claude#1"))
         #expect(layout.displayGroups.map(\.provider.id).contains("claude#1"))
+    }
+
+    /// Adding an account must not bring back what the user turned off, unstarred, or moved for other providers.
+    @Test func syncAccountsKeepsOtherProvidersChoices() {
+        let layout = LayoutStore(
+            registry: WidgetRegistry.from([ClaudeProvider(), CodexProvider()]),
+            defaults: freshDefaults()
+        )
+        layout.setMetricEnabled("codex.weekly", false)
+        layout.setPinned(false, for: "codex.session")
+        layout.expandedMetricIDs.remove("codex.today")
+        let placed = Set(layout.placed.map(\.descriptorID))
+        let pinned = layout.pinnedMetricIDs
+        let expanded = layout.expandedMetricIDs
+
+        layout.syncAccounts(WidgetRegistry.from([ClaudeProvider(), workClaude(), CodexProvider()]))
+
+        let isAdded: (String) -> Bool = { $0.hasPrefix("claude#1.") }
+        let placedAfter = Set(layout.placed.map(\.descriptorID))
+        #expect(placedAfter.filter { !isAdded($0) } == placed)
+        #expect(layout.pinnedMetricIDs.filter { !isAdded($0) } == pinned)
+        #expect(layout.expandedMetricIDs.filter { !isAdded($0) } == expanded)
+        #expect(placedAfter.contains("claude#1.weekly"))
+        #expect(layout.pinnedMetricIDs.contains("claude#1.session"))
+        #expect(layout.expandedMetricIDs.contains("claude#1.today"))
     }
 
     @Test func syncAccountsDropsRemovedAccountLive() {

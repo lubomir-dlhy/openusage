@@ -71,7 +71,7 @@ actor PiUsageScanner {
         let files = JSONLScanning.jsonlFiles(under: directory)
         guard !files.isEmpty else {
             _ = await scanner.items(
-                from: [], since: since, cacheIdentity: cacheIdentity, parse: Self.parseFile
+                from: [], since: since, cacheIdentity: cacheIdentity, tailParser: .stateless(Self.parseFile)
             )
             return nil
         }
@@ -80,7 +80,7 @@ actor PiUsageScanner {
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
-            parse: Self.parseFile
+            tailParser: .stateless(Self.parseFile)
         ), !Task.isCancelled else { return nil }
         return Self.aggregate(
             entries: Self.dedup(entries), cardID: cardID, since: since, pricing: pricing,
@@ -95,7 +95,7 @@ actor PiUsageScanner {
     static func parseFile(_ data: Data) -> [Entry] {
         let marker = Data(#""usage":{"#.utf8)
         var entries: [Entry] = []
-        for line in data.split(separator: UInt8(ascii: "\n")) {
+        for line in data.jsonlLines() {
             guard line.range(of: marker) != nil, let entry = parseLine(Data(line)) else { continue }
             entries.append(entry)
         }

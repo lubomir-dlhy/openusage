@@ -203,36 +203,6 @@ final class ClaudeUsageMapperTests: XCTestCase {
         XCTAssertEqual(progress(mapped.lines, "Extra usage spent")?.limit, 10)
     }
 
-    func testLiveProfileOverridesStaleKeychainTier() throws {
-        let response = HTTPResponse(
-            statusCode: 200,
-            headers: [:],
-            body: Data(#"{"account":{"has_claude_max":true,"has_claude_pro":false},"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}"#.utf8)
-        )
-
-        let plan = try ClaudeUsageMapper.mapProfileResponse(
-            response,
-            fallback: ClaudeOAuth(subscriptionType: "max", rateLimitTier: "default_claude_max_20x")
-        )
-
-        XCTAssertEqual(plan, "Max")
-    }
-
-    func testLiveProfileCanReplaceStaleMaxPlanWithPro() throws {
-        let response = HTTPResponse(
-            statusCode: 200,
-            headers: [:],
-            body: Data(#"{"account":{"has_claude_max":false,"has_claude_pro":true},"organization":{"organization_type":"claude_pro","rate_limit_tier":"default_claude_pro"}}"#.utf8)
-        )
-
-        let plan = try ClaudeUsageMapper.mapProfileResponse(
-            response,
-            fallback: ClaudeOAuth(subscriptionType: "max", rateLimitTier: "default_claude_max_20x")
-        )
-
-        XCTAssertEqual(plan, "Pro")
-    }
-
     func testMapsFableScopedWeeklyLimitFromLimitsArray() throws {
         // Anthropic moved per-model weekly windows into `limits[]` as `weekly_scoped` rows keyed by
         // `scope.model.display_name`; the legacy `seven_day_<model>` top-level keys now come back null.

@@ -24,19 +24,82 @@ public enum UsageReaderError: LocalizedError, Sendable {
 @MainActor
 public struct UsageReader {
     private let defaults: UserDefaults
-    private let providersOverride: [ProviderRuntime]?
+    private let shellEnvironment: LoginShellEnvironment
+    private let assemble: Assemble?
+    private let makeProviders: (ProviderAccountAssembly) -> [ProviderRuntime]
+
+    typealias Assemble = (ProviderAccountsStore, ProcessEnvironmentReader) async -> ProviderAccountAssembly
+
+    /// The cache alone can't answer, so the read needs the login shell.
+    private struct CacheMiss: Error {}
 
     public init(userDefaults: UserDefaults) {
-        self.defaults = userDefaults
-        self.providersOverride = nil
+        self.init(
+            userDefaults: userDefaults,
+            shellEnvironment: .shared,
+            assemble: { accounts, environment in
+                await ProviderAccountAssembly.make(
+                    accountsStore: accounts, environment: environment, waitsForLoginShell: false
+                )
+            },
+            makeProviders: { assembly in
+                ProviderCatalog.make(
+                    defaults: userDefaults,
+                    claudeCards: assembly.claudeCards,
+                    defaultClaudeExtraLogRoots: assembly.defaultClaudeExtraLogRoots,
+                    defaultClaudeConfigDirs: assembly.defaultClaudeConfigDirs,
+                    codex: assembly.codex,
+                    claudeIdentityKeys: assembly.identityKeysByCard
+                )
+            }
+        )
     }
 
     init(userDefaults: UserDefaults, providers: [ProviderRuntime]) {
+        self.init(userDefaults: userDefaults, shellEnvironment: .shared, assemble: nil, makeProviders: { _ in providers })
+    }
+
+    init(
+        userDefaults: UserDefaults,
+        shellEnvironment: LoginShellEnvironment,
+        assemble: Assemble?,
+        makeProviders: @escaping (ProviderAccountAssembly) -> [ProviderRuntime]
+    ) {
         self.defaults = userDefaults
-        self.providersOverride = providers
+        self.shellEnvironment = shellEnvironment
+        self.assemble = assemble
+        self.makeProviders = makeProviders
     }
 
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
+        guard let assemble else {
+            return try await read(
+                providerID: requestedProviderID, force: force, cacheOnly: false,
+                accountAssembly: ProviderAccountAssembly(identityKeysByCard: [:])
+            )
+        }
+
+        // The login shell can take seconds, and a fresh cache needs only the shell facts the app already
+        // saved. Trust those just for a read that refreshes nothing and leaves the registry as it is.
+        let snapshot = force ? nil : ShellEnvironmentSnapshotStore(defaults: defaults).load()
+        var snapshotAssembly: ProviderAccountAssembly?
+        if let snapshot {
+            let accounts = ProviderAccountsStore(defaults: defaults, isReadOnly: true)
+            let registered = accounts.records
+            let assembly = await assemble(accounts, ProcessEnvironmentReader(
+                shellEnvironment: shellEnvironment, launchSnapshot: { snapshot }, blocksOnShellCapture: false
+            ))
+            if accounts.records == registered {
+                do {
+                    return try await read(
+                        providerID: requestedProviderID, force: false, cacheOnly: true, accountAssembly: assembly
+                    )
+                } catch is CacheMiss {
+                    snapshotAssembly = assembly
+                }
+            }
+        }
+
         // The launch account pass (see `ProviderAccountAssembly`): resolves each family's default
         // account so cached snapshots are guarded — and refreshed ones stamped — with the correct
         // account, and finds the extra Claude cards the catalog must build (the CLI must know the
@@ -49,22 +112,32 @@ public struct UsageReader {
         // capture warm before the identity read — a MainActor read never triggers the capture itself,
         // so identity would read one home while the providers' off-main reads (which do trigger it)
         // fetch usage from another. From an interactive terminal the capture is redundant but harmless.
-        if providersOverride == nil {
-            await Task.detached(priority: .userInitiated) {
-                _ = LoginShellEnvironment.shared.ensureCaptured()
-            }.value
+        await Task.detached(priority: .userInitiated) { [shellEnvironment] in
+            _ = shellEnvironment.ensureCaptured()
+        }.value
+        let accountAssembly: ProviderAccountAssembly
+        // Same shell facts, same accounts: a second pass would only repeat its Keychain reads.
+        if let snapshotAssembly,
+           ShellEnvironmentSnapshot.current(shellEnvironment: shellEnvironment)?.values == snapshot?.values {
+            accountAssembly = snapshotAssembly
+        } else {
+            accountAssembly = await assemble(
+                ProviderAccountsStore(defaults: defaults),
+                ProcessEnvironmentReader(shellEnvironment: shellEnvironment, blocksOnShellCapture: false)
+            )
         }
-        let accountAssembly = providersOverride == nil
-            ? await ProviderAccountAssembly.make(defaults: defaults, waitsForLoginShell: false)
-            : ProviderAccountAssembly(identityKeysByCard: [:])
-        let providers = providersOverride ?? ProviderCatalog.make(
-            defaults: defaults,
-            claudeCards: accountAssembly.claudeCards,
-            defaultClaudeExtraLogRoots: accountAssembly.defaultClaudeExtraLogRoots,
-            defaultClaudeConfigDirs: accountAssembly.defaultClaudeConfigDirs,
-            codex: accountAssembly.codex,
-            claudeIdentityKeys: accountAssembly.identityKeysByCard
+        return try await read(
+            providerID: requestedProviderID, force: force, cacheOnly: false, accountAssembly: accountAssembly
         )
+    }
+
+    private func read(
+        providerID requestedProviderID: String?,
+        force: Bool,
+        cacheOnly: Bool,
+        accountAssembly: ProviderAccountAssembly
+    ) async throws -> UsageReadResult {
+        let providers = makeProviders(accountAssembly)
         let registry = WidgetRegistry.from(providers)
         let knownIDs = Set(registry.providers.map(\.id))
         let enablement = ProviderEnablementStore(defaults: defaults)
@@ -77,6 +150,7 @@ public struct UsageReader {
             knownIDs.filter { $0 == token || ProviderAccountID.family(of: $0) == token }
         }
         if let requestedToken, let matchedIDs, matchedIDs.isEmpty {
+            if cacheOnly { throw CacheMiss() }
             throw UsageReaderError.unknownProvider(requestedToken)
         }
 
@@ -102,12 +176,13 @@ public struct UsageReader {
         let needsRefresh = force || enabledOrderedIDs.contains {
             cache.snapshot(providerID: $0) == nil || staleAccountStampIDs.contains($0)
         }
+        if cacheOnly, needsRefresh { throw CacheMiss() }
         var snapshots = cachedSnapshots
         var warnings: [String] = []
         var errors: [String: String] = [:]
 
         if needsRefresh {
-            LoginShellEnvironment.shared.prewarm()
+            shellEnvironment.prewarm()
             let dataStore = WidgetDataStore(
                 registry: registry,
                 providers: providers,
@@ -125,7 +200,7 @@ public struct UsageReader {
             } else {
                 await dataStore.refreshAll(force: force)
             }
-            if providersOverride == nil {
+            if assemble != nil {
                 await PersistentJSONLScanCaches.flushPendingWrites()
             }
             snapshots = dataStore.snapshots

@@ -629,6 +629,15 @@ struct SettingsScreen: View {
         container.configuredAccounts.removeAccount(id: account.id)
     }
 
+    private func saveIcon(_ url: URL, for accountID: String) -> String? {
+        do {
+            return try AccountIconStore.save(imageAt: url, for: accountID)
+        } catch {
+            AppLog.error(.config, "account icon save failed for \(accountID): \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     private func saveAccount(target: AccountEditorTarget, label: String?, configDir: String?, colorHex: String?, pickedIconURL: URL?, clearIcon: Bool) {
         let accounts = container.configuredAccounts
         if let existing = target.existing {
@@ -640,14 +649,14 @@ struct SettingsScreen: View {
                 AccountIconStore.delete(fileName: fileName)
                 updated.iconFileName = nil
             }
-            if let url = pickedIconURL, let fileName = try? AccountIconStore.save(imageAt: url, for: updated.id) {
+            if let url = pickedIconURL, let fileName = saveIcon(url, for: updated.id) {
                 updated.iconFileName = fileName
             }
             accounts.updateAccount(updated)
         } else {
             var created = accounts.addAccount(providerID: target.providerID, label: label, configDir: configDir)
             var needsUpdate = false
-            if let url = pickedIconURL, let fileName = try? AccountIconStore.save(imageAt: url, for: created.id) {
+            if let url = pickedIconURL, let fileName = saveIcon(url, for: created.id) {
                 created.iconFileName = fileName
                 needsUpdate = true
             }

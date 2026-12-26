@@ -81,6 +81,7 @@ struct ProviderAccountAssembly {
     static func make(
         defaults: UserDefaults = .standard,
         accountsStore: ProviderAccountsStore? = nil,
+        environment: ProcessEnvironmentReader = ProcessEnvironmentReader(blocksOnShellCapture: false),
         waitsForLoginShell: Bool
     ) async -> ProviderAccountAssembly {
         // The identity read needs the login shell's exports (CLAUDE_CONFIG_DIR/CODEX_HOME name the
@@ -106,7 +107,6 @@ struct ProviderAccountAssembly {
             AppLog.info(.config, "account identity read skipped for \(ProviderAccountID.families.subtracting(families).sorted().joined(separator: ", ")): login shell cold and no shell-environment snapshot exists yet")
         }
         let assemblyStartedAt = ProcessInfo.processInfo.systemUptime
-        let environment = ProcessEnvironmentReader(blocksOnShellCapture: false)
         let assembly = await make(
             observer: DefaultAccountObserver(environment: environment),
             accountsStore: accountsStore ?? ProviderAccountsStore(defaults: defaults),
@@ -222,7 +222,6 @@ struct ProviderAccountAssembly {
         // card; a second directory for the default identity is only an extra local log root.
         var foundConfigAccounts: [(
             identityKey: String,
-            label: String?,
             dirs: [ClaudeConfigDirDiscovery.Finding]
         )] = []
         var defaultClaudeExtraLogRoots: [URL] = []
@@ -263,7 +262,7 @@ struct ProviderAccountAssembly {
                             label: findings.first?.label,
                             sources: sources
                         ))
-                        foundConfigAccounts.append((identityKey, findings.first?.label, findings))
+                        foundConfigAccounts.append((identityKey, findings))
                     }
                 }
             }

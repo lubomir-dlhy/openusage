@@ -479,6 +479,49 @@ final class CopilotProviderTests: XCTestCase {
         XCTAssertFalse(http.requests.contains { $0.url.absoluteString.contains("/user/orgs") })
     }
 
+    func testDeniedOrgSearchRepeatsHourlyOrOnManualRefresh() async {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = TestClock(start)
+        let http = routedClient([
+            ("/copilot_internal/user", ok(makeBusinessPlaceholderBody())),
+            ("/user/orgs", okJSON([["login": "acme"], ["login": "globex"]])),
+            ("/settings/billing/usage/summary", HTTPResponse(statusCode: 403, headers: [:], body: Data()))
+        ])
+        let provider = makeOrgProvider(http: http, defaults: freshDefaults(), now: { clock.now })
+
+        _ = await provider.refresh()
+        XCTAssertEqual(http.requests.count, 4)
+        clock.set(start + 3599)
+        let quiet = await provider.refresh()
+        XCTAssertEqual(http.requests.count, 5, "only the usage call")
+        XCTAssertEqual(quiet.plan, "Business")
+        await ProviderRefreshContext.$isManual.withValue(true) { _ = await provider.refresh() }
+        XCTAssertEqual(http.requests.count, 9)
+        clock.set(start + 3599 + 3600)
+        _ = await provider.refresh()
+        XCTAssertEqual(http.requests.count, 13)
+    }
+
+    func testOrgSearchThatWasNotFullyDeniedRunsAgain() async {
+        let rateLimited = HTTPResponse(statusCode: 403, headers: ["retry-after": "60"], body: Data())
+        let outage = HTTPResponse(statusCode: 503, headers: [:], body: Data())
+        let readableButUnused = ok(["organization": "acme", "usageItems": [] as [Any]])
+        for answer in [rateLimited, outage, readableButUnused] {
+            let http = routedClient([
+                ("/copilot_internal/user", ok(makeBusinessPlaceholderBody())),
+                ("/user/orgs", okJSON([["login": "acme"], ["login": "globex"]])),
+                ("/orgs/acme/settings/billing/usage/summary", answer),
+                ("/orgs/globex/settings/billing/usage/summary", HTTPResponse(statusCode: 403, headers: [:], body: Data()))
+            ])
+            let provider = makeOrgProvider(http: http, defaults: freshDefaults())
+
+            _ = await provider.refresh()
+            _ = await provider.refresh()
+
+            XCTAssertEqual(http.requests.count, 8)
+        }
+    }
+
     func testPersonalPaidAccountMakesNoOrgCalls() async {
         let http = routedClient([
             ("/copilot_internal/user", ok(makePaidBody()))
@@ -491,12 +534,15 @@ final class CopilotProviderTests: XCTestCase {
         XCTAssertEqual(http.requests.count, 1)
     }
 
-    private func makeOrgProvider(http: RoutingHTTPClient, defaults: UserDefaults) -> CopilotProvider {
+    private func makeOrgProvider(
+        http: RoutingHTTPClient, defaults: UserDefaults, now: @escaping @Sendable () -> Date = Date.init
+    ) -> CopilotProvider {
         CopilotProvider(
             authStore: editorTokenStore(),
             usageClient: CopilotUsageClient(http: http),
             orgBillingClient: CopilotOrgBillingClient(http: http),
-            defaults: defaults
+            defaults: defaults,
+            now: now
         )
     }
 

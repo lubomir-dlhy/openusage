@@ -13,6 +13,7 @@ struct OpenCodeCodexUsageScanner: Sendable {
     private let sqlite: SQLiteAccessing
     private let databasePaths: @Sendable () throws -> [String]
     private let readFailureReporter: UsageLogReadFailureReporter
+    private let rowCache = OpenCodeRowCache<Row>()
 
     init(
         authStore: OpenCodeAuthStore = OpenCodeAuthStore(),
@@ -56,12 +57,14 @@ struct OpenCodeCodexUsageScanner: Sendable {
                 anyOAuth = true
                 // A database with no message tables has nothing to contribute; skip it rather than let
                 // the query fail and drop every other database's rows.
-                guard let tables = try Self.messageTables(in: path, sqlite: sqlite) else { continue }
                 let oauthSinceMs = credential.since.map { Int($0.timeIntervalSince1970 * 1000) }
-                let sql = Self.dataSQL(cutoffMs: cutoffMs, tables: tables, oauthSinceMs: oauthSinceMs)
-                if let json = try sqlite.queryValue(path: path, sql: sql) {
-                    rows.append(contentsOf: Self.parseRows(json))
+                let databaseRows = try rowCache.rows(path: path, query: "\(cutoffMs) \(oauthSinceMs ?? -1)") {
+                    guard let tables = try Self.messageTables(in: path, sqlite: sqlite) else { return nil }
+                    let sql = Self.dataSQL(cutoffMs: cutoffMs, tables: tables, oauthSinceMs: oauthSinceMs)
+                    return try sqlite.queryValue(path: path, sql: sql).map(Self.parseRows) ?? []
                 }
+                guard let databaseRows else { continue }
+                rows.append(contentsOf: databaseRows)
                 readAny = true
             } catch {
                 failures[path] = error.localizedDescription

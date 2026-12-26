@@ -30,27 +30,15 @@ final class AccountsStore {
         [.makeDefault(providerID: providerID)] + (extraAccounts[providerID] ?? [])
     }
 
-    /// Resolve a single account by id. Ids without `"#"` are implicit defaults for that provider.
-    func account(id: String) -> ProviderAccount? {
-        if let hashIndex = id.firstIndex(of: "#") {
-            let providerID = String(id[..<hashIndex])
-            return extraAccounts[providerID]?.first { $0.id == id }
-        }
-        return .makeDefault(providerID: id) // id == providerID
-    }
-
     /// Add a new extra account; returns the created account (with a freshly-allocated id).
     @discardableResult
-    func addAccount(providerID: String, label: String?, configDir: String?, iconFileName: String? = nil)
-        -> ProviderAccount
-    {
+    func addAccount(providerID: String, label: String?, configDir: String?) -> ProviderAccount {
         var list = extraAccounts[providerID] ?? []
         let account = ProviderAccount(
             id: nextID(providerID: providerID, existing: list),
             providerID: providerID,
             label: normalized(label),
-            configDir: normalized(configDir),
-            iconFileName: iconFileName
+            configDir: normalized(configDir)
         )
         list.append(account)
         extraAccounts[providerID] = list
@@ -91,9 +79,7 @@ final class AccountsStore {
     }
 
     private func normalized(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
-        else { return nil }
-        return trimmed
+        value?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
     }
 
     private func persist() {

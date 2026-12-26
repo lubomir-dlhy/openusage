@@ -19,6 +19,23 @@ final class ProcessRunnerTests: XCTestCase {
         XCTAssertEqual(result.stdout.count, 200_000)
     }
 
+    func testRepeatedRunsReleaseTheirDescriptors() throws {
+        let runner = SystemProcessRunner()
+        // One pool around the whole loop mirrors a scan that spawns many children in a single job.
+        try autoreleasepool {
+            _ = try runner.run(executable: "/usr/bin/true", arguments: [], environment: [:], timeout: 10)
+            let before = Self.openDescriptorCount()
+            for _ in 0..<60 {
+                _ = try runner.run(executable: "/usr/bin/true", arguments: [], environment: [:], timeout: 10)
+            }
+            XCTAssertLessThan(Self.openDescriptorCount() - before, 20)
+        }
+    }
+
+    private static func openDescriptorCount() -> Int {
+        (0..<getdtablesize()).count { fcntl($0, F_GETFD) != -1 }
+    }
+
     func testCapturesStdoutAndExitCode() throws {
         let runner = SystemProcessRunner()
         let result = try runner.run(executable: "/bin/echo", arguments: ["hello"], environment: [:], timeout: 5)

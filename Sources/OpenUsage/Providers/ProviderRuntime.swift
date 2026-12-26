@@ -27,10 +27,6 @@ enum ProviderRefreshContext {
 @MainActor
 protocol ProviderRuntime: AnyObject {
     var provider: Provider { get }
-    /// The account this runtime serves. A provider can be instantiated once per account (e.g. a personal
-    /// and a work Claude); each instance reads that account's credential source. Defaults to the implicit
-    /// default account (`id == provider.id`) so providers without multi-account support need no change.
-    var account: ProviderAccount { get }
     var widgetDescriptors: [WidgetDescriptor] { get }
 
     func refresh() async -> ProviderSnapshot
@@ -48,7 +44,6 @@ protocol ProviderRuntime: AnyObject {
 }
 
 extension ProviderRuntime {
-    var account: ProviderAccount { .makeDefault(providerID: provider.id) }
     func adoptLaunchSnapshot(_ snapshot: ProviderSnapshot) {}
 }
 

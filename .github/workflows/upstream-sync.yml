@@ -18,11 +18,6 @@ name: Sync upstream
 #
 # The file lives on `main` because GitHub only fires *scheduled* workflows from the default
 # branch — which is also the branch it syncs into.
-#
-# Only an *open* sync PR protects the sync branch from being rebuilt. A closed or merged PR
-# whose branch was never deleted must not stop the sync: the branch is rebuilt from the base
-# and a fresh PR is opened. (Guarding on the branch alone wedged this workflow permanently
-# once PR #1 was closed without merging.)
 
 on:
   schedule:

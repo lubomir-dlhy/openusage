@@ -27,7 +27,7 @@ struct CodexLogFileParser: Sendable {
     mutating func parse(_ data: Data) -> [CodexLogUsageScanner.Event] {
         var events: [CodexLogUsageScanner.Event] = []
 
-        for line in data.split(separator: UInt8(ascii: "\n")) {
+        for line in data.jsonlLines() {
             var seesTurnContext = false
             var seesTokenCount = false
             var seesSessionMeta = false
