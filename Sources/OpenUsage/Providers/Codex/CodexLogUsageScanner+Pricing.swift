@@ -21,9 +21,6 @@ extension CodexLogUsageScanner {
         events: [Event], since: Date, pricing: ModelPricing, fallbackModel: String? = nil
     ) -> LogUsageScan {
         let fallbackRates = fallbackModel.flatMap { pricing.fallbackRates(model: $0, providerID: "codex") }
-        if fallbackModel != nil && fallbackRates == nil {
-            AppLog.warn(LogTag.plugin("codex"), "Selected fallback pricing is unavailable; unpriced usage remains excluded.")
-        }
         var seen: Set<EventKey> = []
         var accumulator = DailyUsageAccumulator()
 

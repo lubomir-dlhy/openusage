@@ -76,6 +76,8 @@ struct JSONLScanCacheRecord<Item: Codable & Sendable>: Codable, Sendable {
 }
 
 struct JSONLScanCachedFile<Item: Codable & Sendable>: Sendable {
+    /// New for every parse or load, so equal revisions mean equal items.
+    let revision = UUID()
     var size: Int
     var mtime: Date
     var items: [Item]
@@ -305,7 +307,7 @@ actor JSONLScanCacheWriter {
                     files[path] = JSONLScanCachedFile(
                         size: record.size,
                         mtime: record.mtime,
-                        items: record.items,
+                        items: SharedStrings.compacted(record.items),
                         parsedOffset: record.parsedOffset,
                         resumeState: record.resumeState,
                         tailFingerprint: record.tailFingerprint
