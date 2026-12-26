@@ -55,6 +55,9 @@ final class ZAIProvider: ProviderRuntime {
         // so a failure there must not blank out the meters. Both are fetched, and whatever the quota
         // returns is mapped alongside the plan name if the subscription succeeded.
         let quota = await load { try await usageClient.fetchQuota(apiKey: auth.apiKey) }
+        if case .success(let body) = quota, let lines = try? ZAIUsageMapper.mapQuota(body) {
+            ProviderRefreshContext.showMeters(lines)
+        }
         let subscription = await loadOptional { try await usageClient.fetchSubscription(apiKey: auth.apiKey) }
 
         switch quota {

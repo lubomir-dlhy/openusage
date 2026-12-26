@@ -14,6 +14,9 @@ struct StalenessHint: Equatable {
 final class WidgetDataStore {
     private var registry: WidgetRegistry
     private var providersByID: [String: ProviderRuntime]
+    /// Bumped when a card is removed or starts reading another login. A fetch only counts while the value
+    /// it started with still holds: account ids are reused, so the id alone can't tell two accounts apart.
+    @ObservationIgnored private var loginGenerations: [String: Int] = [:]
     private let cache: ProviderSnapshotCache
     private let defaults: UserDefaults
     /// Whether a provider is currently enabled. Injected so the store consults the single
@@ -79,6 +82,12 @@ final class WidgetDataStore {
     /// peer contribution can never echo back out and multiply on the next device.
     private(set) var localSnapshots: [String: ProviderSnapshot] = [:]
     var refreshingProviderIDs: Set<String> = []
+    /// Meters a running refresh already has, shown until it ends. Display only: never part of a snapshot,
+    /// so the cache, iCloud, the local API and alerts only ever see finished refreshes.
+    private var earlyMeters: [String: [MetricLine]] = [:]
+    @ObservationIgnored private var earlyMeterTasks: [String: Task<Void, Never>] = [:]
+    /// A refresh that finishes within this never shows early meters, so a fast network draws once.
+    private let earlyMetersDelay: Duration
     /// Wall-clock time the most recent full refresh pass finished. Together with the chosen refresh
     /// cadence it drives the dashboard footer's live "Next update in …" countdown, so the footer reflects
     /// the real schedule instead of a hardcoded value. `nil` until the first pass completes.
@@ -144,6 +153,7 @@ final class WidgetDataStore {
         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         slowProviderRefreshThreshold: TimeInterval = WidgetDataStore.defaultSlowProviderRefreshThreshold,
         providerRefreshTimeout: TimeInterval = WidgetDataStore.defaultProviderRefreshTimeout,
+        earlyMetersDelay: Duration = .milliseconds(250),
         notificationSettings: (@MainActor () -> NotificationSettingsStore)? = nil,
         postNotification: (@MainActor (String, String, String, String) async -> Bool)? = nil,
         providerIdentityKeys: [String: String] = [:],
@@ -161,6 +171,7 @@ final class WidgetDataStore {
         self.monotonicNow = monotonicNow
         self.slowProviderRefreshThreshold = slowProviderRefreshThreshold
         self.providerRefreshTimeout = providerRefreshTimeout
+        self.earlyMetersDelay = earlyMetersDelay
         self.notificationSettings = notificationSettings
         self.postNotification = postNotification
             ?? { idPrefix, title, subtitle, body in
@@ -205,9 +216,13 @@ final class WidgetDataStore {
     /// only the registry + runtime map are replaced. Snapshots/errors for accounts that no longer exist
     /// are dropped; newly-added accounts are fetched by the caller's follow-up refresh.
     func updateProviders(registry: WidgetRegistry, providers: [ProviderRuntime]) {
+        let previous = providersByID
         self.registry = registry
         self.providersByID = Dictionary(providers.map { ($0.provider.id, $0) }, uniquingKeysWith: { first, _ in first })
         let known = Set(self.providersByID.keys)
+        for (id, old) in previous where !known.contains(id) || providersByID[id]?.loginSource != old.loginSource {
+            forgetAccount(id)
+        }
         snapshots = snapshots.filter { known.contains($0.key) }
         providerErrors = providerErrors.filter { known.contains($0.key) }
         refreshingProviderIDs = refreshingProviderIDs.filter { known.contains($0) }
@@ -215,6 +230,18 @@ final class WidgetDataStore {
         // Paint any newly-added account's last-known cached values immediately (before the refresh lands).
         let cached = cache.loadSnapshots(providerIDs: registry.providers.map(\.id))
         for (id, snap) in cached where snapshots[id] == nil { snapshots[id] = snap }
+    }
+
+    /// Drops everything the card's previous account left behind, its running fetch included.
+    private func forgetAccount(_ id: String) {
+        loginGenerations[id, default: 0] += 1
+        refreshingProviderIDs.remove(id)
+        clearEarlyMeters(for: id)
+        failureRetryAfter[id] = nil
+        providerErrors[id] = nil
+        localSnapshots[id] = nil
+        snapshots[id] = nil
+        cache.remove(providerID: id)
     }
 
     /// Refresh every enabled provider, concurrently — one slow provider never delays the rest.
@@ -290,7 +317,7 @@ final class WidgetDataStore {
         let metrics = orderedDescriptors()
             .filter { isProviderEnabled($0.providerID) }
             .compactMap { descriptor -> QuotaNotificationEvaluator.Metric? in
-                let data = data(for: descriptor)
+                let data = data(for: descriptor, includingEarlyMeters: false)
                 guard data.isBounded else { return nil }
                 return QuotaNotificationEvaluator.Metric(
                     key: "\(descriptor.providerID).\(descriptor.id)",
@@ -355,16 +382,32 @@ final class WidgetDataStore {
             AppLog.debug(.refresh, "cache skip \(providerID) (already in flight)")
             return .skipped
         }
+        let login = loginGenerations[providerID]
         refreshingProviderIDs.insert(providerID)
-        defer { refreshingProviderIDs.remove(providerID) }
+        defer {
+            // After an account change these belong to the new account's fetch.
+            if loginGenerations[providerID] == login {
+                refreshingProviderIDs.remove(providerID)
+                clearEarlyMeters(for: providerID)
+            }
+        }
         let start = monotonicNow()
         // A provider that never returns would otherwise hold the in-flight entry — and the spinner —
         // forever. Past the deadline, stop waiting and treat it as any other failed refresh.
-        guard var snapshot = await ProviderRefreshDeadline.snapshot(
+        let result = await ProviderRefreshDeadline.snapshot(
             from: provider,
             force: force,
-            timeout: providerRefreshTimeout
-        ) else {
+            timeout: providerRefreshTimeout,
+            onMeters: { [weak self] in
+                guard let self, loginGenerations[providerID] == login else { return }
+                showEarlyMeters($0, for: providerID)
+            }
+        )
+        guard loginGenerations[providerID] == login else {
+            AppLog.info(.refresh, "\(providerID) changed account during its refresh; dropping the old result")
+            return .skipped
+        }
+        guard var snapshot = result else {
             providerErrors[providerID] = "Refresh timed out after \(Int(providerRefreshTimeout))s"
             failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
             AppLog.warn(.refresh, "\(providerID) timed out after \(Int(providerRefreshTimeout))s")
@@ -424,9 +467,31 @@ final class WidgetDataStore {
             persist: snapshotRebuildDeferrals == 0
         )
         requestSnapshotRebuild()
+        if earlyMeters[providerID] != nil, pendingSnapshotRebuild {
+            // Waiting for the grouped rebuild would drop back to the old numbers first.
+            pendingSnapshotRebuild = false
+            rebuildRenderedSnapshots()
+        }
         if notifyHistoryChange { onLocalHistoryChanged?() }
         AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
         return .refreshed
+    }
+
+    private func showEarlyMeters(_ lines: [MetricLine], for providerID: String) {
+        guard !lines.isEmpty else { return clearEarlyMeters(for: providerID) }
+        earlyMeterTasks[providerID]?.cancel()
+        earlyMeterTasks[providerID] = Task { [weak self, earlyMetersDelay] in
+            try? await Task.sleep(for: earlyMetersDelay)
+            guard let self, !Task.isCancelled else { return }
+            let shown = earlyMeters[providerID] ?? snapshots[providerID]?.lines ?? []
+            guard !lines.allSatisfy(shown.contains) else { return }
+            earlyMeters[providerID] = lines
+        }
+    }
+
+    private func clearEarlyMeters(for providerID: String) {
+        earlyMeterTasks.removeValue(forKey: providerID)?.cancel()
+        if earlyMeters[providerID] != nil { earlyMeters[providerID] = nil }
     }
 
     private func durationMilliseconds(since start: TimeInterval) -> Int {
@@ -439,6 +504,14 @@ final class WidgetDataStore {
     /// retry until the 5-minute heartbeat). The periodic loop never calls this — only the user action does.
     func clearFailureBackoff(for providerID: String) {
         failureRetryAfter[providerID] = nil
+    }
+
+    /// Clears the backoff for a provider that was just turned on. While a batch is running it also fetches
+    /// the provider now, because the refresh loop only picks up the change once the whole batch is done.
+    func providerWasEnabled(_ providerID: String) {
+        clearFailureBackoff(for: providerID)
+        guard snapshotRebuildDeferrals > 0 else { return }
+        Task { await refresh(providerID: providerID) }
     }
 
     /// Rebuild the in-memory union immediately after a provider toggle. Local cached data remains
@@ -667,10 +740,12 @@ final class WidgetDataStore {
         return "Refresh failed"
     }
 
-    func data(for descriptor: WidgetDescriptor) -> WidgetData {
+    func data(for descriptor: WidgetDescriptor, includingEarlyMeters: Bool = true) -> WidgetData {
         var result: WidgetData
-        if let snapshot = snapshots[descriptor.providerID],
-           let line = snapshot.line(label: descriptor.metricLabel),
+        let early = includingEarlyMeters
+            ? earlyMeters[descriptor.providerID]?.first { $0.label == descriptor.metricLabel }
+            : nil
+        if let line = early ?? snapshots[descriptor.providerID]?.line(label: descriptor.metricLabel),
            let data = resolve(line, descriptor: descriptor) {
             result = data
         } else {

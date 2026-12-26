@@ -2,6 +2,16 @@ import Foundation
 
 enum ProviderRefreshContext {
     @TaskLocal static var isManual = false
+    @TaskLocal static var onMeters: (@MainActor @Sendable ([MetricLine]) -> Void)?
+
+    /// Shows meters the provider already answered with while its optional requests and log scan still
+    /// run. Pass only lines the finished snapshot will carry unchanged; pass none to withdraw them when
+    /// the login they came from turns out to be replaced.
+    @MainActor
+    static func showMeters(_ lines: [MetricLine]) {
+        guard !Task.isCancelled else { return }
+        onMeters?(lines)
+    }
 }
 
 /// One AI provider OpenUsage can track. A conformer reads credentials already on the machine, calls the
@@ -41,10 +51,15 @@ protocol ProviderRuntime: AnyObject {
     /// when the entry's account stamp matched the card's known identity. Providers whose in-memory
     /// fallback state doesn't survive a relaunch can hold it for their first degraded refresh.
     func adoptLaunchSnapshot(_ snapshot: ProviderSnapshot)
+
+    /// The config folder the user picked for this account, `nil` for the default login. When it changes,
+    /// the card belongs to another account and nothing fetched before may be shown for it.
+    var loginSource: String? { get }
 }
 
 extension ProviderRuntime {
     func adoptLaunchSnapshot(_ snapshot: ProviderSnapshot) {}
+    var loginSource: String? { nil }
 }
 
 /// Run a blocking, `Sendable` credential load off the MainActor.

@@ -216,10 +216,13 @@ final class CodexSwapAccountTests: XCTestCase {
                         if replaceWithOtherIdentity { XCTAssertNotEqual(request.headers["Authorization"], "Bearer replacement") }
                         return Self.response(stale ? 99 : 24)
                     }
-                    let result = await provider(auth(identity, files: files, keychain: keychain), http: http).refresh()
-                    guard case .progress(_, let used, _, _, _, _, _) = result.line(label: "Session") else {
+                    let card = provider(auth(identity, files: files, keychain: keychain), http: http)
+                    var early: [MetricLine] = []
+                    let result = await ProviderRefreshContext.$onMeters.withValue({ early += $0 }) { await card.refresh() }
+                    guard let session = result.line(label: "Session"), case .progress(_, let used, _, _, _, _, _) = session else {
                         return XCTFail("Missing current limits")
                     }
+                    XCTAssertTrue(early.allSatisfy { $0 == session }, "the replaced login's limits must not show early")
                     XCTAssertEqual(used, 24)
                     XCTAssertEqual(files.files[changedPath], replacement)
                 }

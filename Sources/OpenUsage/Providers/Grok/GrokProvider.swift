@@ -103,6 +103,7 @@ final class GrokProvider: ProviderRuntime {
             warning = GrokUsageMapper.teamBillingUnavailableWarning
         } else {
             mapped = try GrokUsageMapper.mapCreditsConfig(creditsResponse)
+            ProviderRefreshContext.showMeters(mapped.lines)
         }
 
         let plan = await fetchPlanName(accessToken: state.token)
