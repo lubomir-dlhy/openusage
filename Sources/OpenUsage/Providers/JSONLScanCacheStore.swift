@@ -8,13 +8,17 @@ struct JSONLScanCachePersistence: Sendable {
     var namespace: String
     var schemaVersion: Int
     var directory: URL
+    /// Least time between two saves of one identity by a running app. Rows parsed since the last save are
+    /// not lost by quitting in between: the next launch reads just the lines appended after the saved offset.
+    var minimumWriteInterval: Duration
     var writeDebounce: Duration
 
     init(
         namespace: String,
         schemaVersion: Int,
         directory: URL = JSONLScanCachePaths.defaultDirectory,
-        writeDebounce: Duration = .seconds(2)
+        writeDebounce: Duration = .seconds(2),
+        minimumWriteInterval: Duration = .seconds(3600)
     ) {
         precondition(!namespace.isEmpty)
         precondition(namespace.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" })
@@ -23,6 +27,7 @@ struct JSONLScanCachePersistence: Sendable {
         self.schemaVersion = schemaVersion
         self.directory = directory
         self.writeDebounce = writeDebounce
+        self.minimumWriteInterval = minimumWriteInterval
     }
 }
 
