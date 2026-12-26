@@ -17,8 +17,8 @@ import Foundation
 /// - Cost mode "auto": a line's `costUSD` when present, else tokens priced through `ModelPricing`.
 ///
 /// An actor so the whole scan runs off the main actor. Parsed files are cached by path + size + mtime
-/// in memory and Application Support: refreshes and relaunches parse only changed files, then re-run
-/// the cheap dedup + day aggregation over cached entries before local model-rate estimates.
+/// in memory and Application Support: refreshes and relaunches parse only changed files, and
+/// `LogUsageScanMemo` re-runs dedup, pricing, and day aggregation only for the days those files touch.
 actor ClaudeLogUsageScanner {
     private let environment: EnvironmentReading
     private let homeDirectory: @Sendable () -> URL
@@ -47,11 +47,9 @@ actor ClaudeLogUsageScanner {
     /// also owns the default home's sessions that record no account, which is how plain terminal
     /// sessions look; Desktop-indexed sessions stay excluded.
     private let currentDefaultLoginIdentity: @Sendable () -> String?
-    private var sessionOwnership: [String: (
-        size: Int, mtime: Date, identity: ClaudeSessionIdentity
-    )] = [:]
+    private let sessionOwnership: ClaudeSessionOwnershipCache
 
-    private let readOwnershipData: @Sendable (URL) throws -> Data
+    private var memo = LogUsageScanMemo<Entry>()
 
     /// One parsed usage line. Token buckets are pre-normalized into `TokenBreakdown`; dedup fields
     /// ride along so the global dedup pass can run over cached entries.
@@ -94,9 +92,7 @@ actor ClaudeLogUsageScanner {
         allowsUnattributedSessions: Bool = false,
         currentDefaultLoginIdentity: (@Sendable () -> String?)? = nil,
         additionalConfigDirectories: [String] = [],
-        readOwnershipData: @escaping @Sendable (URL) throws -> Data = {
-            try Data(contentsOf: $0, options: .mappedIfSafe)
-        }
+        sessionOwnership: ClaudeSessionOwnershipCache = .shared
     ) {
         precondition(cacheIdentityOverride?.isEmpty != true)
         self.configDirOverride = configDir
@@ -118,7 +114,7 @@ actor ClaudeLogUsageScanner {
             guard case let .resolved(identityKey, _, _) = observer.observeClaude() else { return nil }
             return identityKey
         }
-        self.readOwnershipData = readOwnershipData
+        self.sessionOwnership = sessionOwnership
     }
 
     /// Scan the last `daysBack` days of Claude logs. Returns `nil` when no Claude data directory or
@@ -144,7 +140,7 @@ actor ClaudeLogUsageScanner {
 
         var files = Self.usageFiles(under: roots)
         if organizationID != nil || claimsDefaultHome {
-            files = ownedUsageFiles(files, since: since, claimsDefaultHome: claimsDefaultHome)
+            files = await ownedUsageFiles(files, since: since, claimsDefaultHome: claimsDefaultHome)
         }
         guard !Task.isCancelled else { return nil }
         guard !files.isEmpty else {
@@ -154,14 +150,20 @@ actor ClaudeLogUsageScanner {
             return nil
         }
 
-        // Entries come back concatenated in path-sorted file order, so dedup's keep-first is deterministic.
-        guard let entries = await scanner.items(
+        // Files come back path-sorted, so dedup's keep-first is deterministic.
+        guard let scanned = await scanner.scannedFiles(
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
             tailParser: Self.tailParser
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(entries: Self.dedup(entries), since: since, pricing: pricing)
+        return memo.scan(
+            files: scanned,
+            inputs: LogUsageScanInputs(since: since, pricing: pricing),
+            timestamp: { $0.timestamp },
+            duplicateID: { $0.messageID },
+            total: { Self.aggregate(entries: Self.dedup($0), since: since, pricing: pricing) }
+        )
     }
 
     /// Stable source configuration identity rather than the discovered root list: Cowork adds session
@@ -343,7 +345,7 @@ actor ClaudeLogUsageScanner {
         _ files: [JSONLScanning.DiscoveredFile],
         since: Date,
         claimsDefaultHome: Bool
-    ) -> [JSONLScanning.DiscoveredFile] {
+    ) async -> [JSONLScanning.DiscoveredFile] {
         let coworkPrefix = homeDirectory()
             .appendingPathComponent("Library/Application Support/Claude/local-agent-mode-sessions")
             .resolvingSymlinksInPath().path + "/"
@@ -355,31 +357,53 @@ actor ClaudeLogUsageScanner {
         let defaultProjectPrefixes = claimsDefaultHome
             ? defaultConfigRoots().map { $0.appendingPathComponent("projects").resolvingSymlinksInPath().path + "/" }
             : []
-        // Optional values retain read failures for this pass without persisting them.
-        var identities: [String: ClaudeSessionIdentity?] = [:]
+        // Listing never follows links, so every file in a folder shares the folder's answers.
+        var folders: [String: SessionFolder] = [:]
+        func folder(of file: JSONLScanning.DiscoveredFile) -> SessionFolder {
+            let path = String(file.path[..<(file.path.lastIndex(of: "/") ?? file.path.startIndex)])
+            if let known = folders[path] { return known }
+            let canonicalPath = URL(fileURLWithPath: path).resolvingSymlinksInPath().path + "/"
+            var folder = SessionFolder(
+                holdsAgents: (path + "/").contains("/subagents/"),
+                isInDefaultHome: defaultProjectPrefixes.contains { canonicalPath.hasPrefix($0) }
+            )
+            if canonicalPath.hasPrefix(coworkPrefix) {
+                let components = canonicalPath.dropFirst(coworkPrefix.count).split(separator: "/")
+                folder.ownsCowork = components.count > 1
+                    && components[1].lowercased() == organizationID
+                    && (accountID == nil || components[0].lowercased() == accountID)
+            }
+            folders[path] = folder
+            return folder
+        }
+        func owningSession(
+            of file: JSONLScanning.DiscoveredFile, in folder: SessionFolder
+        ) -> JSONLScanning.DiscoveredFile? {
+            folder.holdsAgents ? Self.owningSessionFile(for: file, filesByPath: filesByPath) : file
+        }
+
+        let recentFiles = files.filter { $0.mtime >= since }
+        // Read failures stay `nil` for this pass without persisting them.
+        var identities = await sessionOwnership.identities(of: recentFiles.compactMap { file in
+            let folder = folder(of: file)
+            return folder.ownsCowork == nil ? owningSession(of: file, in: folder) : nil
+        })
 
         // Files older than the window add no usage. Check them last, and only until one is owned: that
         // is all it takes to tell an idle account (empty series) from one with no logs (`nil`).
-        for file in files.filter({ $0.mtime >= since }) + files.filter({ $0.mtime < since }) {
+        for file in recentFiles + files.filter({ $0.mtime < since }) {
             guard !Task.isCancelled else { return [] }
             if file.mtime < since, !ownedFiles.isEmpty { break }
             guard seenPaths.insert(file.path).inserted else { continue }
-            let canonicalPath = URL(fileURLWithPath: file.path).resolvingSymlinksInPath().path
-            if canonicalPath.hasPrefix(coworkPrefix) {
-                let components = canonicalPath.dropFirst(coworkPrefix.count).split(separator: "/")
-                if components.count > 1,
-                   components[1].lowercased() == organizationID,
-                   accountID == nil || components[0].lowercased() == accountID
-                {
-                    ownedFiles.append(file)
-                }
+            let folder = folder(of: file)
+            if let ownsCowork = folder.ownsCowork {
+                if ownsCowork { ownedFiles.append(file) }
                 continue
             }
 
-            let sessionFile = Self.owningSessionFile(for: file, filesByPath: filesByPath)
-            guard let sessionFile else { continue }
+            guard let sessionFile = owningSession(of: file, in: folder) else { continue }
             if identities[sessionFile.path] == nil {
-                identities[sessionFile.path] = .some(sessionIdentity(sessionFile))
+                identities.merge(await sessionOwnership.identities(of: [sessionFile])) { first, _ in first }
             }
             guard let result = identities[sessionFile.path], let ownership = result else { continue }
             if case .conflicted = ownership { continue }
@@ -402,7 +426,7 @@ actor ClaudeLogUsageScanner {
                     }
                 }
                 // Desktop indexes every session it runs; an indexed session belongs to that Desktop login.
-                guard defaultProjectPrefixes.contains(where: { canonicalPath.hasPrefix($0) }) else { continue }
+                guard folder.isInDefaultHome else { continue }
                 if allDesktopSessionIDs == nil { allDesktopSessionIDs = allIndexedDesktopSessionIDs() }
                 if allDesktopSessionIDs?.contains(sessionID) != true {
                     ownedFiles.append(file)
@@ -460,26 +484,6 @@ actor ClaudeLogUsageScanner {
             else { return nil }
             return sessionID.uuidString.lowercased()
         })
-    }
-
-    private func sessionIdentity(
-        _ file: JSONLScanning.DiscoveredFile
-    ) -> ClaudeSessionIdentity? {
-        if let cached = sessionOwnership[file.path],
-           cached.size == file.size, cached.mtime == file.mtime
-        {
-            return cached.identity
-        }
-
-        do {
-            let data = try readOwnershipData(URL(fileURLWithPath: file.path))
-            guard let identity = ClaudeSessionIdentity.parse(data), !Task.isCancelled else { return nil }
-            sessionOwnership[file.path] = (file.size, file.mtime, identity)
-            return identity
-        } catch {
-            AppLog.warn(LogTag.plugin("claude"), "Failed to read Claude session ownership from \(file.path): \(error)")
-            return nil
-        }
     }
 
     // MARK: - Line parsing
@@ -646,6 +650,7 @@ actor ClaudeLogUsageScanner {
     /// `(message.id, requestId)`; a second index on `message.id` alone catches sidechain logs that
     /// replay a parent message under a new request id. On a collision the existing entry is replaced
     /// only when the candidate wins `shouldReplace`. Entries without a message id are always kept.
+    /// Entries only ever compete within one message id; `LogUsageScanMemo` relies on that.
     static func dedup(_ entries: [Entry]) -> [Entry] {
         var deduped: [Entry] = []
         var exactIndex: [ExactKey: Int] = [:]

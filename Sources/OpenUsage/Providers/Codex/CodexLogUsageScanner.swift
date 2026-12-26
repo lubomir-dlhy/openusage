@@ -58,6 +58,7 @@ actor CodexLogUsageScanner {
     private let homeDirectory: @Sendable () -> URL
     private let scanner: IncrementalJSONLScanner<Event>
     private let additionalHomes: [String]
+    private var memo = LogUsageScanMemo<Event>()
 
     /// One turn's token usage, normalized from a `token_count` line (deltas already applied).
     /// `isFast` and `isUltrafast` record the service tier when the turn ran, tracked from the
@@ -123,13 +124,20 @@ actor CodexLogUsageScanner {
             return nil
         }
 
-        guard let events = await scanner.items(
+        guard let scanned = await scanner.scannedFiles(
             from: files,
             since: since,
             cacheIdentity: identity,
             tailParser: Self.tailParser
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(events: events, since: since, pricing: pricing, fallbackModel: fallbackModel)
+        return memo.scan(
+            files: scanned,
+            inputs: LogUsageScanInputs(since: since, pricing: pricing, fallbackModel: fallbackModel),
+            timestamp: { $0.timestamp },
+            // Copies share one timestamp, so they always fall on the same day.
+            duplicateID: { _ in nil },
+            total: { Self.aggregate(events: $0, since: since, pricing: pricing, fallbackModel: fallbackModel) }
+        )
     }
 
     // MARK: - Discovery

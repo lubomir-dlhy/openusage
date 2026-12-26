@@ -117,12 +117,12 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 return JSONLParseResult(outcome: .unreadable, oversizedRecordCount: 0)
             }
         }
-        return await items(
+        return await scannedFiles(
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
             strategy: strategy
-        )
+        )?.flatMap(\.items)
     }
 
     /// A parser with opaque resumable state reads only complete lines appended after a cached offset.
@@ -132,7 +132,19 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
         cacheIdentity: String = "default",
         tailParser: JSONLTailParser<Item>
     ) async -> [Item]? {
-        await items(
+        await scannedFiles(
+            from: files, since: since, cacheIdentity: cacheIdentity, tailParser: tailParser
+        )?.flatMap(\.items)
+    }
+
+    /// The same rows as `items`, still split per file, so a caller can tell which files changed.
+    func scannedFiles(
+        from files: [JSONLScanning.DiscoveredFile],
+        since: Date,
+        cacheIdentity: String = "default",
+        tailParser: JSONLTailParser<Item>
+    ) async -> [JSONLScannedFile<Item>]? {
+        await scannedFiles(
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
@@ -140,12 +152,12 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
         )
     }
 
-    private func items(
+    private func scannedFiles(
         from files: [JSONLScanning.DiscoveredFile],
         since: Date,
         cacheIdentity: String,
         strategy: JSONLParseStrategy<Item>
-    ) async -> [Item]? {
+    ) async -> [JSONLScannedFile<Item>]? {
         precondition(!cacheIdentity.isEmpty)
         guard await acquire(cacheIdentity) else { return nil }
         defer { release(cacheIdentity) }
@@ -252,12 +264,12 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
             scheduleWrite(identity: cacheIdentity)
         }
 
-        var items: [Item] = []
-        for file in files {
-            guard let cached = nextCache[file.path] else { continue }
-            items.append(contentsOf: cached.items)
+        let scanned = files.compactMap { file in
+            nextCache[file.path].map {
+                JSONLScannedFile(path: file.path, revision: $0.revision, items: $0.items)
+            }
         }
-        return Task.isCancelled ? nil : items
+        return Task.isCancelled ? nil : scanned
     }
 
     /// Wait for the real debounced tasks rather than bypassing them. Tests configure a tiny debounce,

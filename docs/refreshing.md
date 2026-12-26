@@ -24,7 +24,10 @@ A cached value only counts as *fresh* (skip-a-refresh fresh) when it was fetched
 
 Claude, Codex, and pi spend history has a separate local-log parse cache under
 `~/Library/Application Support/OpenUsage/log-scan-cache/`. It stores parsed usage events before OpenUsage
-applies model-rate estimates, so pricing updates take effect without re-reading unchanged JSONL. On
+applies model-rate estimates, so pricing updates take effect without re-reading unchanged JSONL. While
+the app runs, each Claude, Codex, Grok, and pi card also keeps its last finished daily totals in memory.
+When no log changed, a refresh reuses them; when a log changed, only the days it touches are totaled
+again. A new day, time zone, price list, or Fallback Model setting totals everything again. On
 relaunch, an entry is reused only when its path, size, modification time, and parser version still match.
 When a supported JSONL file only grows, the scanner resumes from the last complete line and reads only
 the appended bytes. A changed prefix, truncated file, incomplete appended line, or unusable parser state
@@ -32,6 +35,9 @@ falls back to a full streamed parse instead of dropping that record. Same-home c
 and changing one source file rewrites only that file's record. Old files leave the cache as the history
 window advances, and identities unused for 35 days are removed. App writes are debounced until after
 refresh; the one-shot CLI drains pending writes before it exits.
+
+Claude cards also share the answer to which account each session belongs to, so a session file is
+searched for its owner once per change, not once per card. That answer is kept in memory only.
 
 The append-only scanner is adapted from Runway (mstallone/runway, MIT). The Codex line scan checks
 event markers in one pass, also adapted from Runway #45.

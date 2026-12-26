@@ -53,7 +53,7 @@ final class ClaudeSessionIdentityTests: XCTestCase {
             environment: FakeEnvironment([:]), homeDirectory: { home },
             incrementalScanner: IncrementalJSONLScanner<ClaudeLogUsageScanner.Entry>(),
             organizationUUID: "org-a", allowsUnattributedSessions: true,
-            readOwnershipData: { url in
+            sessionOwnership: ClaudeSessionOwnershipCache { url in
                 reads.withLock { $0 += 1 }
                 return try Data(contentsOf: url)
             }
@@ -104,7 +104,7 @@ final class ClaudeSessionIdentityTests: XCTestCase {
             environment: FakeEnvironment([:]), homeDirectory: { home },
             incrementalScanner: IncrementalJSONLScanner<ClaudeLogUsageScanner.Entry>(),
             organizationUUID: "org-a", allowsUnattributedSessions: true,
-            readOwnershipData: { _ in
+            sessionOwnership: ClaudeSessionOwnershipCache { _ in
                 let count = reads.withLock { $0 += 1; return $0 }
                 if count == 1 { throw CocoaError(.fileReadUnknown) }
                 return Data("{}".utf8)
@@ -213,7 +213,7 @@ final class ClaudeSessionIdentityTests: XCTestCase {
                 incrementalScanner: IncrementalJSONLScanner<ClaudeLogUsageScanner.Entry>(),
                 accountUUID: "user-a", organizationUUID: organization,
                 currentDefaultLoginIdentity: { login },
-                readOwnershipData: { url in
+                sessionOwnership: ClaudeSessionOwnershipCache { url in
                     reads.withLock { $0 += 1 }
                     return try Data(contentsOf: url)
                 }
@@ -237,5 +237,98 @@ final class ClaudeSessionIdentityTests: XCTestCase {
         let none = await scan("org-none", login: nil)
         XCTAssertNil(none.tokens, "An account without any history has no logs")
         XCTAssertEqual(none.reads, 27, "Ruling out all history takes every session once")
+    }
+
+    private func usage(_ input: Int) -> String {
+        ClaudeLogFixture.usageLine(
+            timestamp: OpenUsageISO8601.string(from: Date()), input: input, costUSD: 0, messageID: "msg-\(input)"
+        ) + "\n"
+    }
+
+    private func owner(_ organization: String) -> String {
+        #"{"ownerOrganizationUuid":"\#(organization)","ownerAccountUuid":"user-a"}"# + "\n"
+    }
+
+    private func card(
+        _ organization: String, home: URL, login: String? = nil, ownership: ClaudeSessionOwnershipCache
+    ) -> ClaudeLogUsageScanner {
+        ClaudeLogUsageScanner(
+            environment: FakeEnvironment([:]), homeDirectory: { home },
+            incrementalScanner: IncrementalJSONLScanner<ClaudeLogUsageScanner.Entry>(),
+            accountUUID: "user-a", organizationUUID: organization,
+            currentDefaultLoginIdentity: { login }, sessionOwnership: ownership
+        )
+    }
+
+    private func tokens(_ scan: LogUsageScan?) -> Int? {
+        scan.map { $0.series.daily.reduce(0) { $0 + $1.totalTokens } }
+    }
+
+    func testCardsShareOneReadPerSessionAndKeepTheirOwnSpend() async throws {
+        let home = try ClaudeLogFixture.makeUserHome(claudeFiles: [
+            "w/a.jsonl": owner("org-a") + usage(1),
+            "w/a/subagents/x.jsonl": usage(2),
+            "w/b.jsonl": owner("org-b") + usage(4),
+            "w/plain.jsonl": usage(8),
+            "w/contradicted.jsonl": owner("org-a") + owner("org-b") + usage(16)
+        ])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let reads = Mutex<[String]>([])
+        let ownership = ClaudeSessionOwnershipCache { url in
+            reads.withLock { $0.append(url.lastPathComponent) }
+            return try Data(contentsOf: url)
+        }
+        let first = card("org-a", home: home, login: "user-a|org-a", ownership: ownership)
+        let second = card("org-b", home: home, ownership: ownership)
+        for _ in 0..<2 {
+            let a = Task { [pricing] in await first.scan(pricing: pricing) }
+            let b = Task { [pricing] in await second.scan(pricing: pricing) }
+            let (scanA, scanB) = await (a.value, b.value)
+            XCTAssertEqual(tokens(scanA), 1 + 2 + 8)
+            XCTAssertEqual(tokens(scanB), 4)
+        }
+        XCTAssertEqual(reads.withLock { $0.sorted() }, ["a.jsonl", "b.jsonl", "contradicted.jsonl", "plain.jsonl"])
+
+        // A session that names a different owner once it grows moves to that card for everyone.
+        try (owner("org-b") + usage(8) + "\n").write(
+            to: home.appendingPathComponent(".claude/projects/w/plain.jsonl"), atomically: true, encoding: .utf8
+        )
+        let movedAway = await first.scan(pricing: pricing), movedHere = await second.scan(pricing: pricing)
+        XCTAssertEqual(tokens(movedAway), 1 + 2)
+        XCTAssertEqual(tokens(movedHere), 4 + 8)
+        XCTAssertEqual(reads.withLock { $0.count }, 5)
+    }
+
+    func testACancelledCardLeavesNoAnswerBehindForTheNext() async throws {
+        let home = try ClaudeLogFixture.makeUserHome(claudeFiles: [
+            "w/a.jsonl": owner("org-a") + usage(1), "w/b.jsonl": owner("org-a") + usage(2)
+        ])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let reads = Mutex(0)
+        let ownership = ClaudeSessionOwnershipCache { url in
+            if reads.withLock({ $0 += 1; return $0 }) == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+            return try Data(contentsOf: url)
+        }
+        let cancelled = card("org-a", home: home, ownership: ownership)
+        let partial = await Task { [pricing] in await cancelled.scan(pricing: pricing) }.value
+        XCTAssertNil(partial)
+        let next = await card("org-a", home: home, ownership: ownership).scan(pricing: pricing)
+        XCTAssertEqual(tokens(next), 1 + 2)
+        XCTAssertEqual(reads.withLock { $0 }, 3)
+    }
+
+    func testPlainSessionsInALinkedHomeStillBelongToTheSignedInAccount() async throws {
+        let home = try ClaudeLogFixture.makeUserHome(claudeFiles: [
+            "w/plain.jsonl": usage(1), "w/plain/subagents/x.jsonl": usage(2), "w/other.jsonl": owner("org-b") + usage(4)
+        ])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let link = home.appendingPathComponent(".claude"), target = home.appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: link, to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let signedIn = await card("org-a", home: home, login: "user-a|org-a", ownership: .shared).scan(pricing: pricing)
+        let other = await card("org-c", home: home, login: "user-a|org-a", ownership: .shared).scan(pricing: pricing)
+        XCTAssertEqual(tokens(signedIn), 1 + 2)
+        XCTAssertNil(other)
     }
 }
