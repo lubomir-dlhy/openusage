@@ -143,5 +143,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         container?.dataStore.flushPendingSnapshotWork()
+        LoginShellEnvironment.shared.stopCapture()
     }
 }

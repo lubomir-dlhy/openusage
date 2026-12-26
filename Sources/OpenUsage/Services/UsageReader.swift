@@ -113,7 +113,7 @@ public struct UsageReader {
         // so identity would read one home while the providers' off-main reads (which do trigger it)
         // fetch usage from another. From an interactive terminal the capture is redundant but harmless.
         await Task.detached(priority: .userInitiated) { [shellEnvironment] in
-            _ = shellEnvironment.ensureCaptured()
+            if !shellEnvironment.ensureCaptured() { shellEnvironment.stopCapture() }
         }.value
         let accountAssembly: ProviderAccountAssembly
         // Same shell facts, same accounts: a second pass would only repeat its Keychain reads.
