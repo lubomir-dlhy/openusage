@@ -29,7 +29,8 @@ Folders and API keys exported in your shell profile count even when `openusage` 
 A read that refreshes something, or uses `--force`, starts your login shell once to look them up. When
 every requested provider is still fresh, the command uses the folder settings the app saved at its last
 launch instead, so a slow profile doesn't delay it. The command waits at most five seconds for the shell
-and then continues without its settings. Exports in the calling process always win. After you
+and then continues without its settings. The shell runs apart from your terminal, so a profile that asks
+a question gets no answer instead of holding the command up. Exports in the calling process always win. After you
 change or remove a folder setting in your profile, cached reads can keep the old one until you restart
 OpenUsage, just like the app itself.
 

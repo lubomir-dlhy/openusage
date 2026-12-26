@@ -19,8 +19,6 @@ protocol ProcessRunning: Sendable {
 }
 
 struct SystemProcessRunner: ProcessRunning {
-    var stopper: ProcessStopper?
-
     func run(
         executable: String,
         arguments: [String],
@@ -73,13 +71,9 @@ struct SystemProcessRunner: ProcessRunning {
         // `wait` blocks this thread exactly once until exit or the deadline.
         let exited = DispatchGroup()
         exited.enter()
-        process.terminationHandler = { [stopper] _ in
-            stopper?.exited()
-            exited.leave()
-        }
+        process.terminationHandler = { _ in exited.leave() }
 
         try process.run()
-        stopper?.launched(process)
 
         if exited.wait(timeout: .now() + timeout) == .timedOut {
             terminateProcessTree(rootPID: process.processIdentifier)
@@ -120,7 +114,13 @@ struct SystemProcessRunner: ProcessRunning {
         return DispatchQueue(label: "com.openusage.process-drain.\(stream)", qos: .utility)
     }
 
-    fileprivate func terminateProcessTree(rootPID: Int32) {
+    /// SIGKILL because an interactive shell ignores SIGTERM. `pid` must lead its own process group.
+    static func killTree(_ pid: Int32) {
+        SystemProcessRunner().terminateProcessTree(rootPID: pid)
+        kill(-pid, SIGKILL)
+    }
+
+    private func terminateProcessTree(rootPID: Int32) {
         let children = childPIDs(of: rootPID)
         for child in children {
             terminateProcessTree(rootPID: child)
@@ -149,42 +149,6 @@ struct SystemProcessRunner: ProcessRunning {
         return text
             .split(whereSeparator: \.isNewline)
             .compactMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-    }
-}
-
-/// Lets another thread kill the one process a `SystemProcessRunner` is waiting on.
-final class ProcessStopper: @unchecked Sendable {
-    private let lock = NSLock()
-    private var runningPID: Int32?
-    private var stopped = false
-
-    var isStopped: Bool { lock.withLock { stopped } }
-
-    func stop() {
-        let pid = lock.withLock {
-            stopped = true
-            return runningPID
-        }
-        if let pid { kill(pid) }
-    }
-
-    fileprivate func launched(_ process: Process) {
-        let stopNow = lock.withLock {
-            // Its exit may already have been handled, and the PID reused.
-            runningPID = process.isRunning ? process.processIdentifier : nil
-            return stopped ? runningPID : nil
-        }
-        if let stopNow { kill(stopNow) }
-    }
-
-    fileprivate func exited() {
-        lock.withLock { runningPID = nil }
-    }
-
-    /// SIGKILL because an interactive shell ignores SIGTERM.
-    private func kill(_ pid: Int32) {
-        SystemProcessRunner().terminateProcessTree(rootPID: pid)
-        Darwin.kill(pid, SIGKILL)
     }
 }
 
