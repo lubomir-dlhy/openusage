@@ -24,6 +24,7 @@ public enum UsageReaderError: LocalizedError, Sendable {
 @MainActor
 public struct UsageReader {
     private let defaults: UserDefaults
+    private let historyDirectory: URL?
     private let shellEnvironment: LoginShellEnvironment
     private let assemble: Assemble?
     private let makeProviders: (ProviderAccountAssembly) -> [ProviderRuntime]
@@ -33,9 +34,11 @@ public struct UsageReader {
     /// The cache alone can't answer, so the read needs the login shell.
     private struct CacheMiss: Error {}
 
-    public init(userDefaults: UserDefaults) {
+    /// `bundleIdentifier` names the app whose cache is shared, the same one `userDefaults` belongs to.
+    public init(userDefaults: UserDefaults, bundleIdentifier: String) {
         self.init(
             userDefaults: userDefaults,
+            historyDirectory: SnapshotHistoryFiles.directory(bundleIdentifier: bundleIdentifier),
             shellEnvironment: .shared,
             assemble: { accounts, environment in
                 await ProviderAccountAssembly.make(
@@ -55,17 +58,22 @@ public struct UsageReader {
         )
     }
 
-    init(userDefaults: UserDefaults, providers: [ProviderRuntime]) {
-        self.init(userDefaults: userDefaults, shellEnvironment: .shared, assemble: nil, makeProviders: { _ in providers })
+    init(userDefaults: UserDefaults, historyDirectory: URL? = nil, providers: [ProviderRuntime]) {
+        self.init(
+            userDefaults: userDefaults, historyDirectory: historyDirectory,
+            shellEnvironment: .shared, assemble: nil, makeProviders: { _ in providers }
+        )
     }
 
     init(
         userDefaults: UserDefaults,
+        historyDirectory: URL? = nil,
         shellEnvironment: LoginShellEnvironment,
         assemble: Assemble?,
         makeProviders: @escaping (ProviderAccountAssembly) -> [ProviderRuntime]
     ) {
         self.defaults = userDefaults
+        self.historyDirectory = historyDirectory
         self.shellEnvironment = shellEnvironment
         self.assemble = assemble
         self.makeProviders = makeProviders
@@ -157,7 +165,9 @@ public struct UsageReader {
         let includesProvider: @MainActor (String) -> Bool = { id in
             matchedIDs?.contains(id) ?? enablement.isEnabled(id)
         }
-        let cache = ProviderSnapshotCache(userDefaults: defaults, allowsPersistedFreshness: true)
+        let cache = ProviderSnapshotCache(
+            userDefaults: defaults, historyDirectory: historyDirectory, allowsPersistedFreshness: true
+        )
         let allProviderIDs = registry.providers.map(\.id)
         // The same account guard the app applies at launch: an entry that provably belongs to another
         // account (swap since it was written) is never served, and its provider counts as needing a

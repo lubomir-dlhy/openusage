@@ -105,9 +105,13 @@ final class AppContainer {
             defaultExpandedMetricIDs: accountDefaults(DefaultLayout.expandedMetricIDs),
             isProviderEnabled: { [enablement] in enablement.isEnabled($0) }
         )
+        ProviderSnapshotCache.removeObsoleteBlobs()
         let dataStore = WidgetDataStore(
             registry: registry,
             providers: providers,
+            cache: ProviderSnapshotCache(
+                historyDirectory: SnapshotHistoryFiles.directory(bundleIdentifier: Bundle.main.bundleIdentifier)
+            ),
             isProviderEnabled: { [enablement] in enablement.isEnabled($0) },
             orderedDescriptors: { [layout] in layout.visiblePlaced.compactMap { layout.descriptor(for: $0) } },
             notificationSettings: { notificationSettings },

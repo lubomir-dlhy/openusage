@@ -37,6 +37,10 @@ to a provider or iCloud. Old source-file records are dropped as the scan window 
 caches that have not been used for 35 days are removed. Computed aggregates and totals are not persisted
 in this cache.
 
+Daily token and cost totals per model are kept with the last-known limits, so the dashboard has numbers
+right after a relaunch. They live in `~/Library/Application Support/OpenUsage/snapshot-history/`, readable
+only by your macOS account.
+
 If you explicitly turn on [iCloud Sync](icloud-sync.md), OpenUsage writes normalized daily tokens,
 spend, and model totals to its private iCloud container so your own Macs can show one combined summary.
 Credentials, account limits, provider responses, and raw logs are never written there. Separately, OpenUsage's network client keeps no URL cache, so provider
