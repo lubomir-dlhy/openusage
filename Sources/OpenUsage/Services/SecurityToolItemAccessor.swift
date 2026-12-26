@@ -9,6 +9,8 @@ import Security
 /// every renewal, and OpenUsage's saves never lock those tools out of their own logins.
 struct SecurityToolItemAccessor: SecurityItemAccessing {
     var processRunner: any ProcessRunning = SystemProcessRunner()
+    /// In-process, attributes only, never a popup. `nil` when the Keychain can't say.
+    var itemExists: @Sendable (String) -> Bool? = { SecurityKeychainAccessor().genericPasswordExists(service: $0) }
 
     /// Ending `security` closes the popup it may be showing before the user can choose Always Allow,
     /// so this only guards against a hung process.
@@ -26,6 +28,8 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
     }
 
     func readGenericPasswordData(service: String, account: String?) -> (status: OSStatus, data: Data?) {
+        // Don't start a process just to learn there is nothing to read. Any other answer still asks `security`.
+        guard itemExists(service) != false else { return (errSecItemNotFound, nil) }
         let result = run(["find-generic-password"] + accountArguments(account) + ["-s", service, "-w"], service: service)
         return (result.status, result.status == errSecSuccess ? Data(result.output.utf8) : nil)
     }
