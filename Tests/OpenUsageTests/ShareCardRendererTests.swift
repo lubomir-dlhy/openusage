@@ -8,6 +8,13 @@ import SwiftUI
 /// multiple of the authored card width) because `ImageRenderer.scale` is not honored in headless CI.
 @MainActor
 final class ShareCardRendererTests: XCTestCase {
+    /// Private, so the tests never replace what the developer has on their clipboard.
+    private let pasteboard = NSPasteboard.withUniqueName()
+
+    override func tearDown() async throws {
+        pasteboard.releaseGlobally()
+    }
+
     private func sampleCard() -> ShareCardView {
         let provider = MockData.claude
         let rows = MockData.descriptors(for: provider.id).map { $0.sample }
@@ -37,6 +44,50 @@ final class ShareCardRendererTests: XCTestCase {
         XCTAssertEqual(Array(png.prefix(magic.count)), magic)
         // The PNG must decode back into an image (a non-empty Data alone isn't proof it's valid).
         XCTAssertNotNil(NSImage(data: png))
+    }
+
+    func testPNGKeepsTheCardsPointSize() throws {
+        let image = try XCTUnwrap(ShareCardRenderer.image(for: sampleCard()))
+        let png = try XCTUnwrap(ShareCardRenderer.pngData(from: image))
+        let decoded = try XCTUnwrap(NSBitmapImageRep(data: png))
+
+        XCTAssertEqual(decoded.pixelsWide, image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width)
+        XCTAssertEqual(decoded.size.width, image.size.width, accuracy: 0.01)
+        XCTAssertEqual(decoded.size.height, image.size.height, accuracy: 0.01)
+    }
+
+    func testRenderIgnoresTheSavedDensity() throws {
+        let original = UserDefaults.standard.string(forKey: DensitySetting.key)
+        defer { UserDefaults.standard.set(original, forKey: DensitySetting.key) }
+
+        let pngs = try DensitySetting.allCases.map { density in
+            UserDefaults.standard.set(density.rawValue, forKey: DensitySetting.key)
+            let image = try XCTUnwrap(ShareCardRenderer.image(for: sampleCard()))
+            return try XCTUnwrap(ShareCardRenderer.pngData(from: image))
+        }
+        XCTAssertEqual(pngs[0], pngs[1])
+    }
+
+    /// Every dashboard row reads the density setting, so writing it during a share redraws them all.
+    func testSharingCopiesTheCardWithoutWritingTheDensitySetting() throws {
+        let defaults = UserDefaults(suiteName: "ShareCardRendererTests")!
+        defer { defaults.removePersistentDomain(forName: "ShareCardRendererTests") }
+        let layout = LayoutStore(registry: .mock, defaults: defaults, storageKey: "layout")
+        let dataStore = WidgetDataStore(
+            registry: .mock, providers: [], cache: ProviderSnapshotCache(userDefaults: defaults), defaults: defaults
+        )
+        let group = try XCTUnwrap(layout.displayGroups.first)
+        let writes = DensityWriteCounter()
+        UserDefaults.standard.addObserver(writes, forKeyPath: DensitySetting.key, context: nil)
+        defer { UserDefaults.standard.removeObserver(writes, forKeyPath: DensitySetting.key) }
+
+        XCTAssertTrue(ShareCardRenderer.share(
+            group: group, dataStore: dataStore, layout: layout, appearance: .light, pasteboard: pasteboard
+        ))
+
+        XCTAssertEqual(writes.count, 0)
+        XCTAssertNotNil(pasteboard.data(forType: .png))
+        XCTAssertTrue(layout.shareConfirmation)
     }
 
     func testRendersEmptyProviderWithoutCrashing() throws {
@@ -69,9 +120,9 @@ final class ShareCardRendererTests: XCTestCase {
     /// "Copied to clipboard" confirmation on a real successful write instead of claiming success after a
     /// silent encode/pasteboard failure. Regression guard for the success-pill-after-copy-failure bug.
     func testCopyToPasteboardReturnsFalseForUnencodableImage() {
-        // An empty NSImage has no representations, so tiffRepresentation is nil and PNG encoding fails.
+        // An empty NSImage has no representations, so there is no bitmap to encode.
         let empty = NSImage()
-        XCTAssertFalse(ShareCardRenderer.copyToPasteboard(empty),
+        XCTAssertFalse(ShareCardRenderer.copyToPasteboard(empty, to: pasteboard),
                        "a failed encode must report false, not silently return success")
     }
 
@@ -79,12 +130,22 @@ final class ShareCardRendererTests: XCTestCase {
     /// image — the success contract the confirmation gates on.
     func testCopyToPasteboardWritesPNGAndReturnsTrueForValidImage() throws {
         let image = try XCTUnwrap(ShareCardRenderer.image(for: sampleCard()))
-        XCTAssertTrue(ShareCardRenderer.copyToPasteboard(image))
+        XCTAssertTrue(ShareCardRenderer.copyToPasteboard(image, to: pasteboard))
 
-        let png = try XCTUnwrap(NSPasteboard.general.data(forType: .png))
+        let png = try XCTUnwrap(pasteboard.data(forType: .png))
         XCTAssertFalse(png.isEmpty)
         // PNG magic bytes confirm the pasteboard holds an actual PNG, not just non-empty data.
         let magic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         XCTAssertEqual(Array(png.prefix(magic.count)), magic)
+    }
+}
+
+private final class DensityWriteCounter: NSObject {
+    private(set) var count = 0
+
+    override func observeValue(
+        forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?
+    ) {
+        count += 1
     }
 }
