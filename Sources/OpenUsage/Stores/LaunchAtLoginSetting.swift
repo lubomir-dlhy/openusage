@@ -8,8 +8,13 @@ import ServiceManagement
 final class LaunchAtLoginSetting {
     static let failureMessage = "macOS wouldn't update Launch at Login. Check System Settings → Login Items."
 
-    private(set) var isEnabled: Bool
+    var isEnabled: Bool { knownStatus ?? firstStatus }
     private(set) var errorMessage: String?
+
+    private var knownStatus: Bool?
+    /// Read on first use, not in `init`: SwiftUI re-creates an `@State` default on every parent redraw,
+    /// and asking macOS blocks the main thread for milliseconds.
+    @ObservationIgnored private lazy var firstStatus = currentStatus()
 
     private let currentStatus: () -> Bool
     private let setSystemEnabled: (Bool) throws -> Void
@@ -26,14 +31,13 @@ final class LaunchAtLoginSetting {
     ) {
         self.currentStatus = currentStatus
         self.setSystemEnabled = setEnabled
-        self.isEnabled = currentStatus()
     }
 
     /// Reconcile changes made in System Settings without registering or unregistering the login item.
     func refreshStatus() {
         let enabled = currentStatus()
         guard enabled != isEnabled else { return }
-        isEnabled = enabled
+        knownStatus = enabled
         errorMessage = nil
     }
 
@@ -41,14 +45,14 @@ final class LaunchAtLoginSetting {
         guard enabled != isEnabled else { return }
         do {
             try setSystemEnabled(enabled)
-            isEnabled = currentStatus()
+            knownStatus = currentStatus()
             errorMessage = nil
         } catch {
             AppLog.error(
                 .config,
                 "Launch at Login \(enabled ? "register" : "unregister") failed: \(error.localizedDescription)"
             )
-            isEnabled = currentStatus()
+            knownStatus = currentStatus()
             errorMessage = Self.failureMessage
         }
     }
