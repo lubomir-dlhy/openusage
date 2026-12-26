@@ -90,6 +90,23 @@ final class LaunchAtLoginSettingTests: XCTestCase {
         XCTAssertFalse(invalidated.withLock { $0 })
     }
 
+    /// SwiftUI builds a throwaway instance on every redraw of the screen's parent.
+    func testCreatingTheSettingDoesNotAskMacOSForTheStatus() {
+        var statusReads = 0
+        let setting = LaunchAtLoginSetting(
+            currentStatus: {
+                statusReads += 1
+                return true
+            },
+            setEnabled: { _ in }
+        )
+        XCTAssertEqual(statusReads, 0)
+
+        XCTAssertTrue(setting.isEnabled)
+        XCTAssertTrue(setting.isEnabled)
+        XCTAssertEqual(statusReads, 1)
+    }
+
     private enum TestError: Error {
         case rejected
     }
