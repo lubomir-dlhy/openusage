@@ -98,6 +98,16 @@ menu bar while its height animates. Settings stays mounted after its first visit
 reuses its native controls, and unmounts when the panel closes (a mounted Settings form leaks a little
 memory on every refresh).
 
+The dashboard stays in the panel while it is closed and keeps up with refreshes, but without animations.
+Opening it re-renders only what depends on the clock (countdowns, "Outdated" tags) and the refresh
+spinners. To keep it that way, read popover-wide state in the small views in `Views/PopoverScopes.swift`,
+not in the body of the dashboard or the provider list.
+
+Each provider card re-renders on its own: expanding one, or switching screens, leaves the others alone.
+SwiftUI decides by comparing everything the provider list holds, so don't give that list settings
+(`@AppStorage`) or objects it creates itself: those look new every time and make all cards re-render.
+Pass them in from `DashboardContentView` instead.
+
 ## Platform support
 
 OpenUsage runs on macOS 15 (Sequoia) and later. It is built against the latest SDK and back-deploys:
