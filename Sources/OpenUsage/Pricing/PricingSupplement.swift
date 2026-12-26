@@ -4,7 +4,7 @@ import Foundation
 /// `composer-*`, `github_bugbot`), fast-variant multipliers the catalogs omit, and the alias rules
 /// that map provider usage slugs to canonical pricing keys. Ships bundled as
 /// `pricing_supplement.json` and refreshes from gh-pages, so entries update without an app release.
-struct PricingSupplement: Sendable {
+struct PricingSupplement: Sendable, Equatable {
     /// Models priced directly by the supplement (highest-precedence source).
     let pricing: [String: ModelRates]
     /// Base-model -> fast-variant multiplier, for `-fast` slugs whose catalogs carry no `fast` field.
@@ -17,7 +17,7 @@ struct PricingSupplement: Sendable {
     let fallbackModels: [String: [String]]
 
     /// Regex slug -> canonical pricing key. Rules apply in order; first match wins.
-    struct AliasRule: @unchecked Sendable {
+    struct AliasRule: @unchecked Sendable, Equatable {
         let pattern: NSRegularExpression
         let canonical: String
     }

@@ -96,11 +96,14 @@ actor ModelPricingStore {
     }
 
     private func rebuildPricing() {
-        pricing = ModelPricing(
-            supplement: loadSupplement(),
-            primary: loadCatalog(.litellm, parse: PricingCatalogCodecs.catalogFromCompact),
-            secondary: loadCatalog(.modelsDev, parse: PricingCatalogCodecs.catalogFromCompact)
-        )
+        let supplement = loadSupplement()
+        let primary = loadCatalog(.litellm, parse: PricingCatalogCodecs.catalogFromCompact)
+        let secondary = loadCatalog(.modelsDev, parse: PricingCatalogCodecs.catalogFromCompact)
+        // Feeds often change only fields we don't price; keeping the instance keeps its resolved names.
+        guard supplement != pricing.supplement || primary != pricing.primary || secondary != pricing.secondary else {
+            return
+        }
+        pricing = ModelPricing(supplement: supplement, primary: primary, secondary: secondary)
     }
 
     /// Whichever of the fetched cache and the bundled resource carries the newer `updated_at`. The
