@@ -17,11 +17,14 @@ enum ProviderRefreshDeadline {
     static func snapshot(
         from provider: ProviderRuntime,
         force: Bool,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        onMeters: (@MainActor @Sendable ([MetricLine]) -> Void)? = nil
     ) async -> ProviderSnapshot? {
         let work = Task { @MainActor in
             await ProviderRefreshContext.$isManual.withValue(force) {
-                await provider.refresh()
+                await ProviderRefreshContext.$onMeters.withValue(onMeters) {
+                    await provider.refresh()
+                }
             }
         }
         let claim = ContinuationClaim()

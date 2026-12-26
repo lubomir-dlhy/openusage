@@ -23,6 +23,8 @@ final class AntigravityProvider: ProviderRuntime {
     let dbUsageScanner: AntigravityDbUsageScanner
     let now: @Sendable () -> Date
     let pricing: @Sendable () async -> ModelPricing
+    /// How long one language-server port may stay silent before the next one is asked too.
+    let portPatience: Duration
 
     private static let usageSourceNote = "From your Antigravity conversations (estimated)"
 
@@ -32,7 +34,8 @@ final class AntigravityProvider: ProviderRuntime {
         discovery: LanguageServerDiscovery = LanguageServerDiscovery(),
         dbUsageScanner: AntigravityDbUsageScanner = AntigravityDbUsageScanner(),
         now: @escaping @Sendable () -> Date = Date.init,
-        pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() }
+        pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() },
+        portPatience: Duration = .seconds(2)
     ) {
         self.authStore = authStore
         self.usageClient = usageClient
@@ -40,6 +43,7 @@ final class AntigravityProvider: ProviderRuntime {
         self.dbUsageScanner = dbUsageScanner
         self.now = now
         self.pricing = pricing
+        self.portPatience = portPatience
     }
 
     var widgetDescriptors: [WidgetDescriptor] {
@@ -84,6 +88,7 @@ final class AntigravityProvider: ProviderRuntime {
     func refresh() async -> ProviderSnapshot {
         do {
             var result = try await probe()
+            ProviderRefreshContext.showMeters(result.lines)
             let refreshedAt = now()
             var usageHistory: ProviderUsageHistory?
 
@@ -121,7 +126,7 @@ final class AntigravityProvider: ProviderRuntime {
         }
     }
 
-    private struct StrategyResult {
+    private struct StrategyResult: Sendable {
         var plan: String?
         var lines: [MetricLine]
     }
@@ -154,60 +159,134 @@ final class AntigravityProvider: ProviderRuntime {
         guard let discovered = await loadOffMainActor({ discovery.discover(options) }) else { return nil }
 
         // HTTPS first (the LS serves a self-signed cert), then HTTP, then the HTTP-only extension port.
-        var endpoints: [(scheme: String, port: Int)] = []
+        var endpoints: [LSEndpoint] = []
         for port in discovered.ports {
-            endpoints.append(("https", port))
-            endpoints.append(("http", port))
+            endpoints.append(LSEndpoint(scheme: "https", port: port, csrf: discovered.csrf))
+            endpoints.append(LSEndpoint(scheme: "http", port: port, csrf: discovered.csrf))
         }
         if let extensionPort = discovered.extensionPort {
-            endpoints.append(("http", extensionPort))
+            endpoints.append(LSEndpoint(scheme: "http", port: extensionPort, csrf: discovered.csrf))
         }
 
-        for endpoint in endpoints {
-            // The quota summary is authoritative (merged pools + weekly windows), so it goes first.
-            // A parsed summary — even one with zero usable buckets — ends the probe: the legacy
-            // endpoints below fabricate "fully used" from missing quota info, so an authoritative
-            // answer must never fall through to them. Empty lines render as "No data" rows.
-            if let summary = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovered.csrf, method: "RetrieveUserQuotaSummary") {
-                if (200..<300).contains(summary.statusCode) {
-                    if let lines = AntigravityUsageMapper.parseQuotaSummary(summary.body) {
-                        // The plan comes from an independent GetUserStatus call; the summary never
-                        // gates on it — a failed plan lookup just leaves the plan blank.
-                        var plan: String?
-                        if let status = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovered.csrf, method: "GetUserStatus"),
-                           (200..<300).contains(status.statusCode) {
-                            plan = AntigravityUsageMapper.parseUserStatus(status.body)?.plan
-                        }
-                        return StrategyResult(plan: plan, lines: lines)
-                    }
-                    // 2xx but not a summary payload — the parser warned; fall to the legacy flow.
-                } else if summary.statusCode != 404 {
-                    // 404 = a build without the RPC (expected; legacy is the truth there, no retry).
-                    // Anything else is surprising enough to say before degrading to 5h-only data.
-                    AppLog.warn(LogTag.plugin("antigravity"), "RetrieveUserQuotaSummary HTTP \(summary.statusCode); falling back to legacy quota endpoints")
+        switch await firstAnswer(from: endpoints) {
+        case .summary(let lines, let endpoint):
+            ProviderRefreshContext.showMeters(lines)
+            // The plan comes from an independent GetUserStatus call; the summary never
+            // gates on it — a failed plan lookup just leaves the plan blank.
+            var plan: String?
+            if let status = await endpoint.call("GetUserStatus", client: usageClient),
+               (200..<300).contains(status.statusCode) {
+                plan = AntigravityUsageMapper.parseUserStatus(status.body)?.plan
+            }
+            return StrategyResult(plan: plan, lines: lines)
+        case .legacy(let result):
+            return result
+        case .nothing:
+            return nil
+        }
+    }
+
+    private struct LSEndpoint: Sendable {
+        var scheme: String
+        var port: Int
+        var csrf: String
+
+        func call(_ method: String, client: AntigravityUsageClient) async -> HTTPResponse? {
+            await client.callLS(scheme: scheme, port: port, csrf: csrf, method: method)
+        }
+    }
+
+    private enum LSAnswer: Sendable {
+        case summary([MetricLine], LSEndpoint)
+        case legacy(StrategyResult)
+        case nothing
+    }
+
+    /// Asks the endpoints in order: the next one once the current one has nothing, or also while it stays
+    /// silent past `portPatience`. All belong to one server, so whichever has the summary wins; a legacy
+    /// answer still yields to an earlier endpoint that is being asked.
+    private func firstAnswer(from endpoints: [LSEndpoint]) async -> LSAnswer {
+        enum Event: Sendable {
+            case answered(Int, LSAnswer)
+            case waited(Int)
+        }
+        let client = usageClient
+        let patience = portPatience
+        return await withTaskGroup(of: Event.self) { group in
+            defer { group.cancelAll() }
+            var answers: [Int: LSAnswer] = [:]
+            var asked = 0
+            var hasLegacy = false
+
+            func askNext() {
+                guard asked < endpoints.count, !hasLegacy else { return }
+                let index = asked
+                asked += 1
+                group.addTask { .answered(index, await Self.ask(endpoints[index], client: client)) }
+                group.addTask {
+                    try? await Task.sleep(for: patience)
+                    return .waited(index)
                 }
             }
 
-            guard let response = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovered.csrf, method: "GetUserStatus"),
-                  (200..<300).contains(response.statusCode)
-            else {
-                continue
+            askNext()
+            while answers.count < asked, let event = await group.next() {
+                switch event {
+                case .waited(let index):
+                    if index == asked - 1, answers[index] == nil { askNext() }
+                case .answered(let index, let answer):
+                    if case .summary = answer { return answer }
+                    if case .legacy = answer { hasLegacy = true }
+                    answers[index] = answer
+                    for earlier in 0..<asked {
+                        guard let answer = answers[earlier] else { break }
+                        if case .legacy = answer { return answer }
+                    }
+                    if index == asked - 1 { askNext() }
+                }
             }
+            return .nothing
+        }
+    }
 
-            if let parsed = AntigravityUsageMapper.parseUserStatus(response.body) {
-                let lines = AntigravityUsageMapper.buildLines(parsed.configs)
-                if !lines.isEmpty { return StrategyResult(plan: parsed.plan, lines: lines) }
-            }
-
-            // The endpoint answered but GetUserStatus had nothing usable — try the documented fallback.
-            if let fallback = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovered.csrf, method: "GetCommandModelConfigs"),
-               (200..<300).contains(fallback.statusCode),
-               let configs = AntigravityUsageMapper.parseCommandModelConfigs(fallback.body) {
-                let lines = AntigravityUsageMapper.buildLines(configs)
-                if !lines.isEmpty { return StrategyResult(plan: nil, lines: lines) }
+    private nonisolated static func ask(_ endpoint: LSEndpoint, client: AntigravityUsageClient) async -> LSAnswer {
+        // The quota summary is authoritative (merged pools + weekly windows), so it goes first.
+        // A parsed summary — even one with zero usable buckets — ends the probe: the legacy
+        // endpoints below fabricate "fully used" from missing quota info, so an authoritative
+        // answer must never fall through to them. Empty lines render as "No data" rows.
+        if let summary = await endpoint.call("RetrieveUserQuotaSummary", client: client) {
+            if (200..<300).contains(summary.statusCode) {
+                if let lines = AntigravityUsageMapper.parseQuotaSummary(summary.body) {
+                    return .summary(lines, endpoint)
+                }
+                // 2xx but not a summary payload — the parser warned; fall to the legacy flow.
+            } else if summary.statusCode != 404 {
+                // 404 = a build without the RPC (expected; legacy is the truth there, no retry).
+                // Anything else is surprising enough to say before degrading to 5h-only data.
+                AppLog.warn(LogTag.plugin("antigravity"), "RetrieveUserQuotaSummary HTTP \(summary.statusCode); falling back to legacy quota endpoints")
             }
         }
-        return nil
+
+        guard !Task.isCancelled,
+              let response = await endpoint.call("GetUserStatus", client: client),
+              (200..<300).contains(response.statusCode)
+        else {
+            return .nothing
+        }
+
+        if let parsed = AntigravityUsageMapper.parseUserStatus(response.body) {
+            let lines = AntigravityUsageMapper.buildLines(parsed.configs)
+            if !lines.isEmpty { return .legacy(StrategyResult(plan: parsed.plan, lines: lines)) }
+        }
+
+        // The endpoint answered but GetUserStatus had nothing usable — try the documented fallback.
+        if let fallback = await endpoint.call("GetCommandModelConfigs", client: client),
+           (200..<300).contains(fallback.statusCode),
+           let configs = AntigravityUsageMapper.parseCommandModelConfigs(fallback.body) {
+            let lines = AntigravityUsageMapper.buildLines(configs)
+            if !lines.isEmpty { return .legacy(StrategyResult(plan: nil, lines: lines)) }
+        }
+        return .nothing
     }
 
     // MARK: - Cloud Code
@@ -303,11 +382,16 @@ final class AntigravityProvider: ProviderRuntime {
             return .authFailed
         case .ok(let bodies):
             if let lines = AntigravityUsageMapper.parseQuotaSummaries(bodies) {
+                ProviderRefreshContext.showMeters(lines)
                 return .success(StrategyResult(plan: await loadPlan(token: token), lines: lines))
             }
             // 2xx but not a summary payload — the parser warned; fall to the legacy chain.
         case .unavailable:
             break
+        case .timedOut:
+            // The legacy chain asks the same silent hosts up to six more times.
+            AppLog.warn(LogTag.plugin("antigravity"), "Cloud Code did not answer on any host; skipping the legacy quota requests")
+            return .unavailable
         }
 
         // Legacy: fetchAvailableModels — the full Antigravity model set (Gemini + Claude + GPT-OSS).
