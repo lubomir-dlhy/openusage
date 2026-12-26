@@ -55,16 +55,12 @@ enum JSONLScanParseWorker {
                 )
             }
             for await (index, result) in group {
-                if Task.isCancelled {
-                    group.cancelAll()
-                    break
-                }
                 results[index] = (
                     requests[index].file,
                     result.outcome,
                     result.oversizedRecordCount
                 )
-                if nextIndex < requests.count {
+                if nextIndex < requests.count, !Task.isCancelled {
                     addTask(at: nextIndex)
                     nextIndex += 1
                 }

@@ -190,7 +190,10 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
             permitPool: parsePermitPool,
             strategy: strategy
         )
-        guard !Task.isCancelled else { return nil }
+        // A refresh that runs out of time cancels its scan. Keep the files it finished, or a history too
+        // large for one refresh would start over every time and never load.
+        let wasCancelled = Task.isCancelled
+        if wasCancelled { nextCache = currentCache }
         let oversizedRecordCount = parseResults.reduce(0) { $0 + $1.oversizedRecordCount }
         if oversizedRecordCount > 0 {
             AppLog.warn(
@@ -206,8 +209,9 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 return false
             }.map(\.file.path)
         )
-        await readFailureReporter.update(checkedPaths: checkedPaths, failingPaths: unreadablePaths)
-        guard !Task.isCancelled else { return nil }
+        if !wasCancelled {
+            await readFailureReporter.update(checkedPaths: checkedPaths, failingPaths: unreadablePaths)
+        }
         var parsedPaths: Set<String> = []
         for result in parseResults {
             let file = result.file

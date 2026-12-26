@@ -46,6 +46,9 @@ stuck provider can't leave a spinner turning for the rest of the session. The wa
 a healthy provider on a slow network can legitimately take over a minute, and it should be reported as
 slow, not as broken.
 
+Log files that were already read by then are kept. Very large histories on a slow Mac can need more than
+one refresh the first time, and each one continues where the last stopped.
+
 The last good normalized history is preserved too, so a temporary provider failure—or a successful
 limit refresh whose local log scan is temporarily unavailable—does not remove this Mac's previous
 contribution from an iCloud-combined spend total.
