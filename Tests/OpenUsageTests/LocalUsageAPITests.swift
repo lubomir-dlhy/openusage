@@ -71,6 +71,63 @@ final class LocalUsageAPITests: XCTestCase {
         XCTAssertTrue(text.keys.contains("subtitle"))
     }
 
+    /// `JSONEncoder` writes unsorted keys in a different order on every call.
+    private func sortedJSON(_ data: Data?) throws -> Data {
+        try JSONSerialization.data(withJSONObject: json(data), options: [.sortedKeys])
+    }
+
+    func testUnchangedCardsAreEncodedOnceAcrossRequestsAndRoutes() throws {
+        let state = makeState()
+        var encoded = LocalUsageAPI.EncodedSnapshots()
+
+        for path in ["/v1/usage", "/v1/usage", "/v1/usage/claude", "/v1/usage/cursor"] {
+            let reused = LocalUsageAPI.respond(method: "GET", path: path, state: state, encoded: &encoded)
+            let fresh = LocalUsageAPI.respond(method: "GET", path: path, state: state)
+            XCTAssertEqual(try sortedJSON(reused.body), try sortedJSON(fresh.body))
+        }
+
+        XCTAssertEqual(encoded.encodeCount, 2)
+    }
+
+    func testReusedEncodingFollowsEveryVisibleChange() throws {
+        var state = makeState()
+        var encoded = LocalUsageAPI.EncodedSnapshots()
+        var previous = try sortedJSON(
+            LocalUsageAPI.respond(method: "GET", path: "/v1/usage", state: state, encoded: &encoded).body
+        )
+
+        func assertChangeShows(encodes: Int, _ change: () -> Void, line: UInt = #line) throws {
+            let before = encoded.encodeCount
+            change()
+            let response = try sortedJSON(
+                LocalUsageAPI.respond(method: "GET", path: "/v1/usage", state: state, encoded: &encoded).body
+            )
+            let fresh = LocalUsageAPI.respond(method: "GET", path: "/v1/usage", state: state)
+            XCTAssertEqual(response, try sortedJSON(fresh.body), line: line)
+            XCTAssertNotEqual(response, previous, line: line)
+            XCTAssertEqual(encoded.encodeCount - before, encodes, line: line)
+            previous = response
+        }
+
+        try assertChangeShows(encodes: 1, { state = state.resolvingDisplayNames(["claude": "Work"]) })
+        try assertChangeShows(encodes: 1, { state.snapshots["claude"]?.plan = "Max" })
+        try assertChangeShows(encodes: 1, { state.snapshots["cursor"]?.lines = [.badge(label: "Status", text: "Ready")] })
+        try assertChangeShows(encodes: 1, { state.snapshots["cursor"]?.refreshedAt.addTimeInterval(300) })
+        try assertChangeShows(encodes: 0, { state.enabledOrderedIDs = ["claude", "cursor"] })
+        try assertChangeShows(encodes: 0, { state.enabledOrderedIDs = ["claude"] })
+        try assertChangeShows(encodes: 0, { state.enabledOrderedIDs = [] })
+    }
+
+    func testCardThatCannotBeEncodedStillEmptiesTheResponse() {
+        var state = makeState()
+        var encoded = LocalUsageAPI.EncodedSnapshots()
+        state.snapshots["claude"]?.lines = [.progress(label: "Session", used: .nan, limit: 100, format: .percent)]
+
+        let response = LocalUsageAPI.respond(method: "GET", path: "/v1/usage", state: state, encoded: &encoded)
+
+        XCTAssertEqual(response.body, Data("[]".utf8))
+    }
+
     func testCountFormatCarriesSuffix() throws {
         let response = LocalUsageAPI.respond(method: "GET", path: "/v1/usage/cursor", state: makeState())
         let object = try XCTUnwrap((try json(response.body) as? [[String: Any]])?.first)

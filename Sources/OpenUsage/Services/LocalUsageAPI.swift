@@ -51,7 +51,42 @@ enum LocalUsageAPI {
         var body: Data?
     }
 
+    /// Encoded `/v1/usage` objects, reused while a card's snapshot (name included) is unchanged.
+    struct EncodedSnapshots {
+        private var entries: [String: (snapshot: ProviderSnapshot, json: Data)] = [:]
+        private(set) var encodeCount = 0
+
+        /// `[]` when any card can't encode.
+        mutating func array(of snapshots: [ProviderSnapshot]) -> Data {
+            var body = Data("[".utf8)
+            for snapshot in snapshots {
+                guard let json = json(for: snapshot) else { return Data("[]".utf8) }
+                if body.count > 1 { body.append(UInt8(ascii: ",")) }
+                body.append(json)
+            }
+            body.append(UInt8(ascii: "]"))
+            return body
+        }
+
+        private mutating func json(for snapshot: ProviderSnapshot) -> Data? {
+            var snapshot = snapshot
+            snapshot.usageHistory = nil // Not on the wire, and too large to compare or keep alive here.
+            if let entry = entries[snapshot.providerID], entry.snapshot == snapshot { return entry.json }
+            encodeCount += 1
+            let json = try? JSONEncoder().encode(WireSnapshot(snapshot))
+            entries[snapshot.providerID] = json.map { (snapshot, $0) }
+            return json
+        }
+    }
+
     static func respond(method: String, path: String, state: State) -> Response {
+        var encoded = EncodedSnapshots()
+        return respond(method: method, path: path, state: state, encoded: &encoded)
+    }
+
+    static func respond(
+        method: String, path: String, state: State, encoded: inout EncodedSnapshots
+    ) -> Response {
         // Preflight support: OPTIONS anywhere is 204 + the CORS headers the server always sends.
         if method == "OPTIONS" {
             return Response(status: 204, body: nil)
@@ -84,7 +119,7 @@ enum LocalUsageAPI {
         case (2, "v1", "usage"):
             guard method == "GET" else { return error(405, "method_not_allowed") }
             let snapshots = state.enabledOrderedIDs.compactMap { state.snapshots[$0] }
-            return Response(status: 200, body: encode(snapshots.map(WireSnapshot.init)))
+            return Response(status: 200, body: encoded.array(of: snapshots))
 
         case (3, "v1", "usage"):
             guard method == "GET" else { return error(405, "method_not_allowed") }
@@ -95,7 +130,7 @@ enum LocalUsageAPI {
             let providerIDs = state.matchingCardIDs(for: segments[2])
             guard !providerIDs.isEmpty else { return error(404, "provider_not_found") }
             let snapshots = providerIDs.compactMap { state.snapshots[$0] }
-            return Response(status: 200, body: encode(snapshots.map(WireSnapshot.init)))
+            return Response(status: 200, body: encoded.array(of: snapshots))
 
         default:
             return error(404, "not_found")
@@ -106,10 +141,6 @@ enum LocalUsageAPI {
 
     private static func error(_ status: Int, _ code: String) -> Response {
         Response(status: status, body: Data(#"{"error":"\#(code)"}"#.utf8))
-    }
-
-    private static func encode(_ value: some Encodable) -> Data {
-        (try? JSONEncoder().encode(value)) ?? Data("[]".utf8)
     }
 
     // MARK: - Wire types (the documented public shape, distinct from the internal cache Codable)

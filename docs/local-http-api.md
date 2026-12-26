@@ -51,7 +51,7 @@ Works for disabled providers too.
 
 ### Everything else
 
-Methods other than `GET`/`OPTIONS` return **405**; unknown routes return **404**. When the server is already handling its maximum of 16 concurrent connections, requests get **503** — back off and retry.
+Methods other than `GET`/`OPTIONS` return **405**; unknown routes return **404**. When the server is already handling its maximum of 16 concurrent connections, requests get **503** — back off and retry. A connection that hasn't sent a complete request after 10 seconds is closed when a new one needs its place, so idle connections can't block the API.
 
 ## Limits response shape
 
