@@ -14,6 +14,9 @@ struct StalenessHint: Equatable {
 final class WidgetDataStore {
     private var registry: WidgetRegistry
     private var providersByID: [String: ProviderRuntime]
+    /// Bumped when a card is removed or starts reading another login. A fetch only counts while the value
+    /// it started with still holds: account ids are reused, so the id alone can't tell two accounts apart.
+    @ObservationIgnored private var loginGenerations: [String: Int] = [:]
     private let cache: ProviderSnapshotCache
     private let defaults: UserDefaults
     /// Whether a provider is currently enabled. Injected so the store consults the single
@@ -98,9 +101,6 @@ final class WidgetDataStore {
     /// Per-provider earliest next-probe time after a failure (see `failureRetryBackoff`). Not part of
     /// observable UI state, so it's excluded from `@Observable` tracking.
     @ObservationIgnored private var failureRetryAfter: [String: Date] = [:]
-    /// Bumped when a card is removed or starts reading another login. A fetch only counts while the value
-    /// it started with still holds: account ids are reused, so the id alone can't tell two accounts apart.
-    @ObservationIgnored private var loginGenerations: [String: Int] = [:]
 
     /// Owns the quota pace-notification subsystem (dedup state, fire/deliver decision, trace). This store
     /// just gathers each pass's enabled bounded metrics and delegates.
