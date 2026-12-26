@@ -228,7 +228,7 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 nextCache[file.path] = CachedFile(
                     size: file.size,
                     mtime: file.mtime,
-                    items: items,
+                    items: SharedStrings.compacted(items),
                     parsedOffset: offset,
                     resumeState: state,
                     tailFingerprint: fingerprint
@@ -238,7 +238,7 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 nextCache[file.path] = CachedFile(
                     size: file.size,
                     mtime: file.mtime,
-                    items: (resumeItems[file.path] ?? []) + newItems,
+                    items: (resumeItems[file.path] ?? []) + SharedStrings.compacted(newItems),
                     parsedOffset: offset,
                     resumeState: state,
                     tailFingerprint: fingerprint

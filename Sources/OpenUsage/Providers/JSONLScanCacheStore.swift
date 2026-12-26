@@ -307,7 +307,7 @@ actor JSONLScanCacheWriter {
                     files[path] = JSONLScanCachedFile(
                         size: record.size,
                         mtime: record.mtime,
-                        items: record.items,
+                        items: SharedStrings.compacted(record.items),
                         parsedOffset: record.parsedOffset,
                         resumeState: record.resumeState,
                         tailFingerprint: record.tailFingerprint
