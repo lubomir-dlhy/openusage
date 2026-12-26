@@ -54,6 +54,37 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertTrue(result.warnings.isEmpty)
     }
 
+    /// The CLI prints limits only, so a card whose history file is gone is still a fresh cache hit.
+    func testFreshCacheWithHistoryInFilesIsServedWithoutRefreshing() async throws {
+        let defaults = defaults()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let provider = StubProvider()
+        var snapshot = await provider.refresh()
+        snapshot.usageHistory = ProviderUsageHistory(
+            series: DailyUsageSeries(daily: [DailyUsageEntry(date: "2026-05-01", totalTokens: 1)])
+        )
+        ProviderSnapshotCache(userDefaults: defaults, historyDirectory: directory).store(snapshot)
+        provider.refreshCount = 0
+        let reader = UsageReader(userDefaults: defaults, historyDirectory: directory, providers: [provider])
+
+        let result = try await reader.read()
+        XCTAssertEqual(provider.refreshCount, 0)
+        try FileManager.default.removeItem(at: directory)
+        let withoutFiles = try await reader.read()
+        XCTAssertEqual(provider.refreshCount, 0)
+        let providers = try [result, withoutFiles].map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: $0.data) as? NSDictionary)["providers"] as? NSDictionary
+        }
+        XCTAssertNotNil(providers[0]?["stub"])
+        XCTAssertEqual(providers[0], providers[1])
+
+        snapshot.refreshedAt = Date().addingTimeInterval(-RefreshSetting.interval - 1)
+        ProviderSnapshotCache(userDefaults: defaults, historyDirectory: directory).store(snapshot)
+        _ = try await reader.read()
+        XCTAssertEqual(provider.refreshCount, 1, "old data must never pass as fresh")
+    }
+
     func testForceUsesSharedProviderAndStoresResult() async throws {
         let defaults = defaults()
         let provider = StubProvider()

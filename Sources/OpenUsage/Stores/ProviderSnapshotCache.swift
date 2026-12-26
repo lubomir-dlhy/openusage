@@ -9,6 +9,9 @@ struct ProviderSnapshotCache {
         /// HTTP API (`LocalUsageAPI`) — the stamp is cache bookkeeping, not wire data. Absent for
         /// providers without an account identity (everything outside the claude/codex families).
         var producedByIdentityKeys: [String: String]
+        /// Card id → the file holding that card's `usageHistory`, which the stored blob then leaves out.
+        /// Optional so blobs from builds without it still load; those builds ignore it.
+        var historyFiles: [String: String]?
     }
 
     /// In-memory mirror of the persisted blob. Reads (`snapshot`, `loadSnapshots`, and the read inside
@@ -26,9 +29,12 @@ struct ProviderSnapshotCache {
     /// same reason as `memo`: the value-type cache shares it across copies and stays safe. See #697.
     private let sessionWrites = OSAllocatedUnfairLock<Set<String>>(initialState: [])
     private let hasDeferredWrites = OSAllocatedUnfairLock<Bool>(initialState: false)
+    /// The history files named by the blob this instance last loaded or stored.
+    private let namedHistoryFiles = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
     private let userDefaults: UserDefaults
     private let storageKey: String
+    private let historyFiles: SnapshotHistoryFiles?
     /// A snapshot written this session stays fresh for exactly one refresh interval, then expires so the
     /// periodic loop refetches on schedule. A snapshot loaded from a *previous* session (off disk) is never
     /// fresh regardless of its `refreshedAt` — see `sessionWrites`. Tests inject a fixed TTL for a
@@ -65,12 +71,14 @@ struct ProviderSnapshotCache {
         // v10: renewals gained a status (renews / ends / plan change) and Claude stopped projecting one,
         // so pre-upgrade entries would show a stale Claude date or fail to decode the renewal.
         storageKey: String = "openusage.providerSnapshots.v10",
+        historyDirectory: URL? = nil,
         ttl: TimeInterval = RefreshSetting.interval,
         allowsPersistedFreshness: Bool = false,
         now: @escaping () -> Date = Date.init
     ) {
         self.userDefaults = userDefaults
         self.storageKey = storageKey
+        self.historyFiles = historyDirectory.map(SnapshotHistoryFiles.init)
         self.ttl = ttl
         self.allowsPersistedFreshness = allowsPersistedFreshness
         self.now = now
@@ -80,6 +88,15 @@ struct ProviderSnapshotCache {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         self.decoder = decoder
+    }
+
+    /// Earlier builds left their blob behind on every key change, and macOS rewrites the whole
+    /// preferences file, dead blobs included, whenever any setting is saved.
+    static func removeObsoleteBlobs(from defaults: UserDefaults = .standard) {
+        for version in 2...9 {
+            let key = "openusage.providerSnapshots.v\(version)"
+            if defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
+        }
     }
 
     /// Every stored snapshot for the given providers, including expired ones. Display uses this
@@ -123,6 +140,9 @@ struct ProviderSnapshotCache {
         // (a launch-loaded snapshot never does — see `sessionWrites`).
         sessionWrites.withLock { $0.insert(snapshot.providerID) }
         var payload = loadPayload()
+        if payload.snapshots[snapshot.providerID]?.usageHistory != snapshot.usageHistory {
+            payload.historyFiles?[snapshot.providerID] = nil
+        }
         payload.snapshots[snapshot.providerID] = snapshot
         // Stamp (or clear) the producing account alongside the entry. A nil identity must *clear* any
         // prior stamp rather than keep it: the new snapshot is unattributable, and leaving the old
@@ -186,22 +206,79 @@ struct ProviderSnapshotCache {
             return Payload(snapshots: [:], producedByIdentityKeys: [:])
         }
         do {
-            return try decoder.decode(Payload.self, from: data)
+            return loadingHistory(try decoder.decode(Payload.self, from: data))
         } catch {
             AppLog.warn(.cache, "cache decode failed, dropping stored snapshots: \(error.localizedDescription)")
             return Payload(snapshots: [:], producedByIdentityKeys: [:])
         }
     }
 
-    private func save(_ payload: Payload) {
+    /// A lost or damaged file costs only that card's history until its next refresh; its limits stay.
+    private func loadingHistory(_ stored: Payload) -> Payload {
+        guard let names = stored.historyFiles else { return stored }
+        namedHistoryFiles.withLock { $0 = Set(names.values) }
+        var payload = stored
+        for (providerID, name) in names {
+            do {
+                guard let historyFiles else { throw CocoaError(.fileReadNoSuchFile) }
+                payload.snapshots[providerID]?.usageHistory = try historyFiles.read(name)
+            } catch {
+                payload.historyFiles?[providerID] = nil
+                AppLog.warn(.cache, "\(providerID) cached history unreadable: \(error.localizedDescription)")
+            }
+        }
+        return payload
+    }
+
+    /// Writes the histories that have no file yet and returns the blob without the ones that do. A
+    /// history whose file can't be written stays in the blob.
+    private func movingHistoryToFiles(_ payload: inout Payload) -> Payload {
+        guard let historyFiles else { return payload }
+        let previous = payload.historyFiles ?? [:]
+        var names: [String: String] = [:]
+        var slim = payload
+        for (providerID, snapshot) in payload.snapshots {
+            guard let history = snapshot.usageHistory else { continue }
+            do {
+                if let name = previous[providerID], historyFiles.contains(name) {
+                    names[providerID] = name
+                } else {
+                    names[providerID] = try historyFiles.write(history)
+                }
+                slim.snapshots[providerID]?.usageHistory = nil
+            } catch {
+                AppLog.warn(.cache, "\(providerID) history file not written: \(error.localizedDescription)")
+            }
+        }
+        payload.historyFiles = names
+        slim.historyFiles = names
+        return slim
+    }
+
+    private func cleanUpHistoryFiles(keeping names: Set<String>) {
+        guard let historyFiles else { return }
+        let previous = namedHistoryFiles.withLock { named in
+            defer { named = names }
+            return named
+        }
+        guard previous != names else { return }
+        previous.subtracting(names).forEach(historyFiles.retire)
+        historyFiles.removeUnused(keeping: names)
+    }
+
+    private func save(_ updated: Payload) {
+        var payload = updated
+        let slim = movingHistoryToFiles(&payload)
         // Update the in-memory mirror first so subsequent reads see this write even if the encode
         // below fails (the running session stays correct; only persistence is best-effort).
-        memo.withLock { $0 = payload }
+        let current = payload
+        memo.withLock { $0 = current }
         // Fail loudly: a swallowed encode error would silently drop a snapshot from the persisted
         // cache. No behavior change (the write is still best-effort), but the failure is now visible.
         do {
-            let data = try encoder.encode(payload)
+            let data = try encoder.encode(slim)
             userDefaults.set(data, forKey: storageKey)
+            cleanUpHistoryFiles(keeping: Set((slim.historyFiles ?? [:]).values))
         } catch {
             AppLog.warn(.cache, "encode failed, snapshot not persisted: \(error.localizedDescription)")
         }

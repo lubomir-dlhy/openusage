@@ -289,7 +289,8 @@ final class CursorProvider: ProviderRuntime {
         }
         let pricing = await pricing()
         let rows = days.flatMap { dayStart, day in
-            day.models.map { model, tokens in
+            // A fixed order adds the same costs up to exactly the same sums on every refresh.
+            day.models.sorted { $0.key < $1.key }.map { model, tokens in
                 CursorUsageRow(
                     date: dayStart,
                     model: model,
