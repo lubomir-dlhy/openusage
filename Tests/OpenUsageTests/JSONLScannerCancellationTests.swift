@@ -97,7 +97,44 @@ final class JSONLScannerCancellationTests: XCTestCase {
         XCTAssertNil(cancelledResult)
     }
 
-    func testCancellationDuringParseReturnsNilWithoutPersistingPartialCache() async throws {
+    /// A refresh cancels its scan at a deadline. Each attempt must add to the last one, or a history that
+    /// needs longer than the deadline is read from the start forever.
+    func testNextScanContinuesAfterFilesFinishedBeforeCancellation() async throws {
+        let base = try makeDirectory("Continue")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let files = try (1...4).map { try makeIntegerFile(named: "\($0).jsonl", value: $0, in: base) }
+        let persistence = JSONLScanCachePersistence(
+            namespace: "test",
+            schemaVersion: 1,
+            directory: base.appendingPathComponent("cache"),
+            writeDebounce: .milliseconds(1)
+        )
+        let scanner = IncrementalJSONLScanner<Int>(maxConcurrentParses: 1, persistence: persistence)
+        let blockingParser = BlockingParser()
+        let task = Task {
+            await scanner.items(from: files, since: .distantPast, cacheIdentity: "home") { data in
+                data == Data("3".utf8) ? blockingParser.parse(data) : ParseCounter().parse(data)
+            }
+        }
+        let reachedThirdFile = await waitUntil { blockingParser.hasStarted }
+        task.cancel()
+        blockingParser.unblock()
+        let cancelledResult = await task.value
+        XCTAssertTrue(reachedThirdFile)
+        XCTAssertNil(cancelledResult)
+
+        await scanner.waitForPendingWritesForTesting()
+        for next in [IncrementalJSONLScanner<Int>(persistence: persistence), scanner] {
+            let counter = ParseCounter()
+            let items = await next.items(
+                from: files, since: .distantPast, cacheIdentity: "home", parse: counter.parse
+            )
+            XCTAssertEqual(items, [1, 2, 3, 4])
+            XCTAssertLessThanOrEqual(counter.count, 2, "Files 1 and 2 were finished before the cancellation")
+        }
+    }
+
+    func testCancellationDuringParseReturnsNilAndTheSavedCacheStillReadsEveryFile() async throws {
         let base = try makeDirectory("ActiveParse")
         defer { try? FileManager.default.removeItem(at: base) }
         let first = try makeIntegerFile(named: "first.jsonl", value: 1, in: base)
@@ -140,7 +177,7 @@ final class JSONLScannerCancellationTests: XCTestCase {
             parse: reloadCounter.parse
         )
         XCTAssertEqual(reloadedItems, [1, 2])
-        XCTAssertEqual(reloadCounter.count, 2)
+        XCTAssertEqual(reloadCounter.count, 1, "Only the file the cancelled scan never read")
     }
 
     private func waitUntil(
