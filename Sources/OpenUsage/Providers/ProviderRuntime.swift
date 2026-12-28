@@ -51,14 +51,22 @@ extension ProviderRuntime {
 ///
 /// Credential loads block the calling thread: a `sqlite3` read for up to ~5s, and a Keychain read for as
 /// long as its popup waits for the user. Those loads run at the top of a provider's `@MainActor refresh()`,
-/// so calling them inline would freeze the popover and the periodic-refresh loop. Offloading to a
-/// detached task moves the wait onto a background executor; the `Sendable` result crosses back cleanly.
-/// It is awaited immediately, so it reads like a normal call while no longer blocking the actor.
+/// so calling them inline would freeze the popover and the periodic-refresh loop. Each load gets its own
+/// queue, and so its own thread: Swift's shared pool has only about one thread per core, so a few loads
+/// waiting on popups, or a cold log scan, would hold up every other provider's login.
 func loadOffMainActor<T: Sendable>(_ load: @escaping @Sendable () -> T) async -> T {
-    await Task.detached(priority: .utility, operation: load).value
+    await withCheckedContinuation { continuation in
+        makeBlockingLoadQueue().async { continuation.resume(returning: load()) }
+    }
 }
 
 /// Throwing counterpart for blocking credential reads that distinguish absence from access failure.
 func loadOffMainActor<T: Sendable>(_ load: @escaping @Sendable () throws -> T) async throws -> T {
-    try await Task.detached(priority: .utility, operation: load).value
+    try await withCheckedThrowingContinuation { continuation in
+        makeBlockingLoadQueue().async { continuation.resume(with: Result(catching: load)) }
+    }
+}
+
+private func makeBlockingLoadQueue() -> DispatchQueue {
+    DispatchQueue(label: "com.openusage.blocking-load", qos: .userInitiated)
 }

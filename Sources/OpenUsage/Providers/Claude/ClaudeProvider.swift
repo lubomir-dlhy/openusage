@@ -711,9 +711,9 @@ final class ClaudeProvider: ProviderRuntime {
         // rather than fail the live fetch.
         let persisted: Bool
         do {
-            guard try await Task.detached(priority: .utility, operation: { [authStore, state] in
+            guard try await loadOffMainActor({ [authStore, state] in
                 try authStore.save(state, ifUnchanged: expectedGeneration)
-            }).value else {
+            }) else {
                 throw ClaudeAuthError.credentialsChanged
             }
             persisted = true
