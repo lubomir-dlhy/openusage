@@ -10,10 +10,14 @@ enum ShareCardRenderer {
     /// ships as a 1440px image — without authoring a separate large-format layout.
     static let scale: CGFloat = 4
 
+    /// A settings store nothing writes to, so every `@AppStorage` in the card reads its default.
+    private static let defaultSettings = UserDefaults(suiteName: "OpenUsage.ShareCard")!
+
     /// The card rendered to an `NSImage`, or `nil` if `ImageRenderer` produces no CGImage. The image's
     /// point size is the card's natural (flexible) size; its pixel size is that times `scale`.
+    /// The card renders at the regular density whatever the user's density setting is.
     static func image<Card: View>(for view: Card) -> NSImage? {
-        let renderer = ImageRenderer(content: view)
+        let renderer = ImageRenderer(content: view.defaultAppStorage(defaultSettings))
         renderer.scale = scale
         guard let cgImage = renderer.cgImage else { return nil }
         return NSImage(
@@ -24,25 +28,23 @@ enum ShareCardRenderer {
 
     /// PNG-encodes an `NSImage`, or `nil` if the bitmap can't be formed.
     static func pngData(from image: NSImage) -> Data? {
-        guard
-            let tiff = image.tiffRepresentation,
-            let rep = NSBitmapImageRep(data: tiff)
-        else { return nil }
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        rep.size = image.size // Keeps the PNG's resolution at 72 dpi × `scale`.
         return rep.representation(using: .png, properties: [:])
     }
 
-    /// Writes the card's PNG onto the general pasteboard (replacing its contents). Beeps and logs if the
+    /// Writes the card's PNG onto the pasteboard (replacing its contents). Beeps and logs if the
     /// PNG can't be encoded or the pasteboard rejects it, so a failed copy isn't silently swallowed.
     /// Returns `true` only when the PNG actually landed on the pasteboard, so callers can gate a success
     /// confirmation on it (and not claim "copied" when nothing was written).
     @discardableResult
-    static func copyToPasteboard(_ image: NSImage) -> Bool {
+    static func copyToPasteboard(_ image: NSImage, to pasteboard: NSPasteboard = .general) -> Bool {
         guard let png = pngData(from: image) else {
             AppLog.error(.lifecycle, "share card: failed to encode PNG for clipboard")
             NSSound.beep()
             return false
         }
-        let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         guard pasteboard.setData(png, forType: .png) else {
             AppLog.error(.lifecycle, "share card: pasteboard rejected the PNG")
@@ -59,10 +61,6 @@ enum ShareCardRenderer {
     /// The rows mirror what the dashboard shows — always-shown plus expanded only when the provider's
     /// caret is open — so the export matches what the user sees.
     ///
-    /// The render is pinned to the regular density regardless of the user's popover density slider: the
-    /// rows read density via `@AppStorage`, so the saved value is swapped to `.regular` for the duration
-    /// of the render and restored on exit (synchronously), keeping the exported card consistent without
-    /// disturbing the live popover.
     /// `displayName` carries the live card title (a rename can land mid-session, after the
     /// `Provider`'s own name was baked at launch); `nil` falls back to the baked name.
     @discardableResult
@@ -71,7 +69,8 @@ enum ShareCardRenderer {
         dataStore: WidgetDataStore,
         layout: LayoutStore,
         appearance: ColorScheme,
-        displayName: String? = nil
+        displayName: String? = nil,
+        pasteboard: NSPasteboard = .general
     ) -> Bool {
         let isExpanded = layout.isProviderExpanded(group.provider.id)
         let alwaysRows = group.alwaysShownWidgets.compactMap { widget -> WidgetData? in
@@ -91,7 +90,7 @@ enum ShareCardRenderer {
             expandBoundaryIndex: isExpanded ? alwaysRows.count : nil,
             displayNameOverride: displayName
         )
-        return renderAndCopy(view, label: group.provider.id, layout: layout)
+        return renderAndCopy(view, label: group.provider.id, layout: layout, pasteboard: pasteboard)
     }
 
     /// The Total Spend counterpart to `share(group:…)`: renders the aggregate ring card for the
@@ -105,7 +104,8 @@ enum ShareCardRenderer {
         total: TotalSpend,
         metric: TotalSpendMetric,
         appearance: ColorScheme,
-        layout: LayoutStore
+        layout: LayoutStore,
+        pasteboard: NSPasteboard = .general
     ) -> Bool {
         let projection = total.projection(for: metric)
         guard !projection.isEmpty else {
@@ -113,33 +113,26 @@ enum ShareCardRenderer {
             return false
         }
         let view = TotalSpendShareCardView(total: total, metric: metric, appearance: appearance)
-        return renderAndCopy(view, label: metric.title.lowercased(), layout: layout)
+        return renderAndCopy(view, label: metric.title.lowercased(), layout: layout, pasteboard: pasteboard)
     }
 
-    /// Shared render→copy pipeline for both share actions. Pins the render to regular density (the rows
-    /// read density via `@AppStorage`, so the saved value is swapped to `.regular` for the render and
-    /// restored on exit) so the export ignores the user's popover density slider; rasterizes `view`;
-    /// copies the PNG; and on a successful copy surfaces the transient "Copied to clipboard" pill (a
-    /// clipboard write gives no other signal). Beeps and logs (naming the card with `label`) on failure,
-    /// so a failed export is never silently swallowed. Returns whether the PNG landed on the pasteboard.
+    /// Shared render→copy pipeline for both share actions: rasterizes `view`, copies the PNG, and on a
+    /// successful copy surfaces the transient "Copied to clipboard" pill (a clipboard write gives no other
+    /// signal). Beeps and logs (naming the card with `label`) on failure, so a failed export is never
+    /// silently swallowed. Returns whether the PNG landed on the pasteboard.
     @discardableResult
-    private static func renderAndCopy<Card: View>(_ view: Card, label: String, layout: LayoutStore) -> Bool {
-        let densityKey = DensitySetting.key
-        let savedDensity = UserDefaults.standard.string(forKey: densityKey)
-        UserDefaults.standard.set(DensitySetting.regular.rawValue, forKey: densityKey)
-        defer {
-            if let savedDensity {
-                UserDefaults.standard.set(savedDensity, forKey: densityKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: densityKey)
-            }
-        }
+    private static func renderAndCopy<Card: View>(
+        _ view: Card,
+        label: String,
+        layout: LayoutStore,
+        pasteboard: NSPasteboard
+    ) -> Bool {
         guard let image = image(for: view) else {
             AppLog.error(.lifecycle, "share card: ImageRenderer produced no image for \(label)")
             NSSound.beep()
             return false
         }
-        guard copyToPasteboard(image) else { return false }
+        guard copyToPasteboard(image, to: pasteboard) else { return false }
         layout.presentShareConfirmation()
         return true
     }
