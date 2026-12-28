@@ -110,7 +110,7 @@ struct CustomizeProviderDetailView: View {
             },
             trailing: {
                 StarButton(metric: metric)
-                Toggle("", isOn: Binding(
+                Toggle(metric.title, isOn: Binding(
                     get: { layout.isMetricEnabled(metric.id) },
                     set: { layout.setMetricEnabled(metric.id, $0) }
                 ))

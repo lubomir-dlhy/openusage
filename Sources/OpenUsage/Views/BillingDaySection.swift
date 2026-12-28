@@ -22,7 +22,7 @@ struct BillingDaySection: View {
                     HStack(spacing: 10) {
                         Text("Read From Claude Desktop")
                         Spacer(minLength: 8)
-                        Toggle("", isOn: $readsClaudeDesktop).settingsSwitchStyle()
+                        Toggle("Read From Claude Desktop", isOn: $readsClaudeDesktop).settingsSwitchStyle()
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, density.controlRowPadding)
