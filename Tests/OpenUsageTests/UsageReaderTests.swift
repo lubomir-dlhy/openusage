@@ -12,6 +12,7 @@ final class UsageReaderTests: XCTestCase {
         var refreshCount = 0
         var refreshError: String?
         var refreshedAt = Date()
+        var beforeAnswering: (() async -> Void)?
 
         init(id: String = "stub") {
             self.provider = Provider(id: id, displayName: id.capitalized, icon: .providerMark(id))
@@ -21,6 +22,7 @@ final class UsageReaderTests: XCTestCase {
 
         func refresh() async -> ProviderSnapshot {
             refreshCount += 1
+            await beforeAnswering?()
             if let refreshError {
                 return .error(provider: provider, message: refreshError)
             }
@@ -106,6 +108,29 @@ final class UsageReaderTests: XCTestCase {
 
         XCTAssertEqual(requested.refreshCount, 1)
         XCTAssertEqual(other.refreshCount, 0)
+    }
+
+    func testAccountsOfOneFamilyRefreshTogether() async throws {
+        let accounts = ["claude", "claude@00000001", "claude@00000002"].map(StubProvider.init(id:))
+        let other = StubProvider(id: "codex")
+        var waiting = 0, mostWaiting = 0
+        for account in accounts {
+            account.beforeAnswering = {
+                waiting += 1
+                mostWaiting = max(mostWaiting, waiting)
+                try? await Task.sleep(for: .milliseconds(100))
+                waiting -= 1
+            }
+        }
+        accounts[1].refreshError = "Not logged in"
+
+        let result = try await UsageReader(userDefaults: defaults(), providers: accounts + [other])
+            .read(providerID: "claude", force: true)
+
+        XCTAssertEqual(mostWaiting, 3)
+        XCTAssertEqual(accounts.map(\.refreshCount), [1, 1, 1])
+        XCTAssertEqual(other.refreshCount, 0)
+        XCTAssertEqual(result.warnings, ["claude@00000001: Not logged in"])
     }
 
     func testUnknownProviderFailsBeforeRefresh() async {

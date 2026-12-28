@@ -193,13 +193,8 @@ public struct UsageReader {
                 // stamp — an unstamped claude/codex entry would be discarded at the app's next launch.
                 providerIdentityKeys: accountAssembly.identityKeysByCard
             )
-            if let matchedIDs {
-                for providerID in orderedIDs.filter(matchedIDs.contains) {
-                    _ = await dataStore.refresh(providerID: providerID, force: force)
-                }
-            } else {
-                await dataStore.refreshAll(force: force)
-            }
+            // `includesProvider` already limits the store to the requested cards.
+            await dataStore.refreshAll(force: force)
             if assemble != nil {
                 await PersistentJSONLScanCaches.flushPendingWrites()
             }
