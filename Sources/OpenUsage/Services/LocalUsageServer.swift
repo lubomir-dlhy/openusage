@@ -4,7 +4,8 @@ import Network
 /// Loopback-only HTTP/1.1 listener for the read-only usage API on `127.0.0.1:6736`. Starts with
 /// the app; when the port is already taken the feature is silently disabled for the session
 /// (matching the original app). At most 16 requests are served concurrently — beyond that a
-/// connection gets `503 {"error":"server_busy"}` immediately.
+/// connection gets `503 {"error":"server_busy"}` immediately, unless an open one has gone without a
+/// complete request for longer than the timeout and gives up its slot.
 @MainActor
 final class LocalUsageServer {
     static let port: UInt16 = 6736
@@ -13,10 +14,19 @@ final class LocalUsageServer {
 
     private let state: @MainActor () -> LocalUsageAPI.State
     private let queue = DispatchQueue(label: "openusage.local-api")
-    private var listener: NWListener?
-    private var activeConnections = 0
+    private(set) var listener: NWListener?
+    private var activeConnections: [ObjectIdentifier: (connection: NWConnection, accepted: ContinuousClock.Instant)] = [:]
+    private var encodedSnapshots = LocalUsageAPI.EncodedSnapshots()
+    private let requestedPort: UInt16
+    private let requestTimeout: Duration
 
-    init(state: @escaping @MainActor () -> LocalUsageAPI.State) {
+    init(
+        port: UInt16 = LocalUsageServer.port,
+        requestTimeout: Duration = .seconds(10),
+        state: @escaping @MainActor () -> LocalUsageAPI.State
+    ) {
+        self.requestedPort = port
+        self.requestTimeout = requestTimeout
         self.state = state
     }
 
@@ -24,7 +34,7 @@ final class LocalUsageServer {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(
             host: "127.0.0.1",
-            port: NWEndpoint.Port(rawValue: Self.port)!
+            port: NWEndpoint.Port(rawValue: requestedPort)!
         )
 
         let listener: NWListener
@@ -52,12 +62,22 @@ final class LocalUsageServer {
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: queue)
-        guard activeConnections < Self.maxConcurrentConnections else {
+        if activeConnections.count >= Self.maxConcurrentConnections { closeStalledConnections() }
+        guard activeConnections.count < Self.maxConcurrentConnections else {
             Self.send(LocalUsageAPI.busy, over: connection)
             return
         }
-        activeConnections += 1
+        activeConnections[ObjectIdentifier(connection)] = (connection, .now)
         receiveHead(connection, buffered: Data())
+    }
+
+    /// Runs only when every slot is taken, because a timer per connection makes every request measurably slower.
+    private func closeStalledConnections() {
+        let cutoff = ContinuousClock.now - requestTimeout
+        for (id, entry) in activeConnections where entry.accepted <= cutoff {
+            activeConnections[id] = nil
+            entry.connection.cancel()
+        }
     }
 
     /// Reads until the end of the request head (`\r\n\r\n`). GET/OPTIONS bodies are irrelevant,
@@ -89,7 +109,7 @@ final class LocalUsageServer {
         let (method, path) = Self.parseRequestLine(head)
         // Path is secret-free (the loopback API serves only normalized usage); Debug-only.
         AppLog.debug(.localAPI, "\(method) \(path)")
-        return LocalUsageAPI.respond(method: method, path: path, state: state())
+        return LocalUsageAPI.respond(method: method, path: path, state: state(), encoded: &encodedSnapshots)
     }
 
     /// Parse the HTTP request line into `(method, path)`. Tolerates an empty/malformed head: a
@@ -108,7 +128,7 @@ final class LocalUsageServer {
     }
 
     private func finish(_ connection: NWConnection, with response: LocalUsageAPI.Response?) {
-        activeConnections -= 1
+        activeConnections[ObjectIdentifier(connection)] = nil
         if let response {
             Self.send(response, over: connection)
         } else {
