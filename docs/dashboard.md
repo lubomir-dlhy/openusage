@@ -76,7 +76,7 @@ With [iCloud Sync](icloud-sync.md) on, the machine-local providers' spend rows, 
 model breakdowns are rebuilt from all synced Macs. Cursor stays unchanged because its usage history is
 already account-wide. Quotas, plans, balances, and provider errors always describe this Mac's refresh.
 
-Rows with a reset date tick every 30 seconds, so countdowns and pace stay live between refreshes.
+Rows with a reset date tick every 30 seconds while the popover is open, so countdowns and pace stay live between refreshes. Nothing ticks while it's closed.
 
 ## Right-click menus
 
