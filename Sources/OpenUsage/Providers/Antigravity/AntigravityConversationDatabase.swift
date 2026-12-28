@@ -35,9 +35,13 @@ final class AntigravityConversationDatabase: AntigravityDatabaseReading {
         let message: String
     }
 
+    /// Bounds a text value that `length()` underreports because it contains a NUL.
+    private static let maximumValueBytes: Int32 = 64 * 1_048_576
+
     private let path: String
     private let queryTimeout: TimeInterval
     private var connection: OpaquePointer?
+    private var isReady = false
     private var usesQueryOnly = false
     private var deadline = DispatchTime.distantFuture
 
@@ -75,8 +79,7 @@ final class AntigravityConversationDatabase: AntigravityDatabaseReading {
             do {
                 return try run(sql, row: row)
             } catch let failure as Failure where !usesQueryOnly && failure.code != SQLITE_INTERRUPT {
-                sqlite3_close(connection)
-                connection = nil
+                isReady = false
                 usesQueryOnly = true
                 return try run(sql, row: row)
             }
@@ -91,10 +94,12 @@ final class AntigravityConversationDatabase: AntigravityDatabaseReading {
 
     private func run<Row>(_ sql: String, row: (OpaquePointer) throws -> Row) throws -> [Row] {
         deadline = .now() + queryTimeout
-        if connection == nil {
+        if !isReady {
             // Also reached on the retry after SQLite fails because the database was deleted mid-read.
             guard FileManager.default.fileExists(atPath: path) else { return [] }
             try connect()
+            try rejectComputedRecords()
+            isReady = true
         }
 
         var statement: OpaquePointer?
@@ -115,6 +120,8 @@ final class AntigravityConversationDatabase: AntigravityDatabaseReading {
     }
 
     private func connect() throws {
+        sqlite3_close(connection)
+        connection = nil
         // Without SQLITE_OPEN_CREATE neither mode can create a database that has just been deleted.
         let mode = usesQueryOnly ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY
         try check(sqlite3_open_v2(path, &connection, mode, nil))
@@ -123,10 +130,39 @@ final class AntigravityConversationDatabase: AntigravityDatabaseReading {
             let database = Unmanaged<AntigravityConversationDatabase>.fromOpaque(context!).takeUnretainedValue()
             return DispatchTime.now() >= database.deadline ? 1 : 0
         }, Unmanaged.passUnretained(self).toOpaque())
+        sqlite3_limit(connection, SQLITE_LIMIT_LENGTH, Self.maximumValueBytes)
+        // SQLite's recommended settings for files from an untrusted source.
+        try check(sqlite3_exec(
+            connection, "PRAGMA trusted_schema = OFF; PRAGMA cell_size_check = ON; PRAGMA mmap_size = 0", nil, nil, nil
+        ))
         if usesQueryOnly {
             try check(sqlite3_exec(connection, "PRAGMA query_only = ON", nil, nil, nil))
         }
     }
+
+    /// A view, virtual table, or generated column runs SQL stored in the file, and one function call in it
+    /// can use gigabytes or run for minutes where the progress handler cannot stop it.
+    private func rejectComputedRecords() throws {
+        var statement: OpaquePointer?
+        try check(sqlite3_prepare_v2(connection, Self.computedRecordsSQL, -1, &statement, nil))
+        defer { sqlite3_finalize(statement) }
+        switch sqlite3_step(statement) {
+        case SQLITE_DONE: return
+        case SQLITE_ROW: throw SQLiteError.queryFailed("Antigravity generation records are not stored in plain tables")
+        case let status: throw failure(status)
+        }
+    }
+
+    /// The schema check comes first so that `table_xinfo` never loads a virtual table.
+    private static let computedRecordsSQL = """
+        SELECT 1 FROM sqlite_schema
+        WHERE type IN ('table', 'view') AND name COLLATE NOCASE IN ('gen_metadata', 'steps') AND sql NOT LIKE 'CREATE TABLE%'
+        UNION ALL
+        SELECT 1 FROM pragma_table_xinfo('gen_metadata') WHERE hidden = 2 AND name COLLATE NOCASE IN ('idx', 'data')
+        UNION ALL
+        SELECT 1 FROM pragma_table_xinfo('steps') WHERE hidden = 2 AND name COLLATE NOCASE IN ('idx', 'metadata')
+        LIMIT 1
+        """
 
     private func check(_ status: Int32) throws {
         guard status == SQLITE_OK else { throw failure(status) }

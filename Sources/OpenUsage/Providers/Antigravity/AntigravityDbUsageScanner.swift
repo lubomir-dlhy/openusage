@@ -309,19 +309,30 @@ actor AntigravityDbUsageScanner {
         let walModification: Date?
 
         init(path: String) throws {
-            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            // SQLite follows a linked database and keeps the WAL beside the target.
+            let path = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            let attributes = try Self.regularFileAttributes(path)
             databaseIdentifier = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
             databaseSize = (attributes[.size] as? NSNumber)?.int64Value ?? 0
             databaseModification = attributes[.modificationDate] as? Date ?? .distantPast
 
             do {
-                let walAttributes = try FileManager.default.attributesOfItem(atPath: path + "-wal")
+                let walAttributes = try Self.regularFileAttributes(path + "-wal")
                 walSize = (walAttributes[.size] as? NSNumber)?.int64Value ?? 0
                 walModification = walAttributes[.modificationDate] as? Date ?? .distantPast
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
                 walSize = nil
                 walModification = nil
             }
+        }
+
+        /// Opening a named pipe would block forever, so anything but a regular file is refused here.
+        private static func regularFileAttributes(_ path: String) throws -> [FileAttributeKey: Any] {
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw SQLiteError.queryFailed("Not a regular file")
+            }
+            return attributes
         }
 
         var latestModification: Date {
