@@ -366,7 +366,8 @@ final class JSONLScanCacheStoreTests: XCTestCase {
             namespace: "test",
             schemaVersion: 1,
             directory: base.appendingPathComponent("cache"),
-            writeDebounce: writeDebounce
+            writeDebounce: writeDebounce,
+            minimumWriteInterval: .zero
         )
     }
 

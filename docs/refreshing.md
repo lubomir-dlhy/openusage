@@ -30,8 +30,10 @@ When a supported JSONL file only grows, the scanner resumes from the last comple
 the appended bytes. A changed prefix, truncated file, incomplete appended line, or unusable parser state
 falls back to a full streamed parse instead of dropping that record. Same-home cards share parsed data,
 and changing one source file rewrites only that file's record. Old files leave the cache as the history
-window advances, and identities unused for 35 days are removed. App writes are debounced until after
-refresh; the one-shot CLI drains pending writes before it exits.
+window advances, and identities unused for 35 days are removed. The app saves this cache shortly after
+its first scan and then at most once an hour, because saving after every refresh rewrote the whole record
+of each growing file. Quitting in between loses nothing: the next launch reads the lines added since the
+last save. The one-shot CLI drains pending writes before it exits.
 
 The append-only scanner is adapted from Runway (mstallone/runway, MIT). The Codex line scan checks
 event markers in one pass, also adapted from Runway #45.
