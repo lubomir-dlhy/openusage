@@ -30,6 +30,37 @@ final class PanelGeometryTests: XCTestCase {
         )
     }
 
+    func testOnlyAButtonFullyInsideAScreenCountsAsVisible() {
+        let main = NSRect(x: 0, y: 0, width: 2304, height: 1296)
+        let below = NSRect(x: 0, y: -982, width: 1512, height: 982)
+        let parked = NSRect(x: 0, y: -11, width: 20, height: 22)
+
+        XCTAssertTrue(PanelGeometry.isHidden(parked, screens: [main]))
+        XCTAssertTrue(PanelGeometry.isHidden(parked, screens: [main, below]), "it overlaps the lower display's menu bar")
+        XCTAssertFalse(PanelGeometry.isHidden(NSRect(x: 1589, y: 1269.5, width: 20, height: 22), screens: [main, below]))
+        XCTAssertFalse(PanelGeometry.isHidden(NSRect(x: 900, y: -26.5, width: 20, height: 22), screens: [main, below]))
+    }
+
+    func testAPanelForAHiddenButtonOpensOnThePointersDisplay() {
+        let main = NSRect(x: 0, y: 0, width: 2304, height: 1296)
+        let second = NSRect(x: 2304, y: 200, width: 1512, height: 982)
+        let menuBar = NSRect(x: 2304, y: 200, width: 1512, height: 949)
+
+        // Without a menu bar on screen the visible frame reaches the top, which must not empty the anchor.
+        for visible in [menuBar, second] {
+            for pointer in [NSPoint(x: 3000, y: 600), NSPoint(x: second.maxX, y: second.maxY)] {
+                let anchor = PanelGeometry.fallbackAnchor(pointer: pointer, screen: second, visibleFrame: visible)
+                XCTAssertFalse(anchor.isEmpty)
+                XCTAssertTrue(second.contains(anchor))
+                XCTAssertFalse(anchor.intersects(main))
+
+                let topLeft = PanelGeometry.clampedTopLeft(below: anchor, width: 340, visibleFrame: visible)
+                XCTAssertEqual(topLeft.x, min(pointer.x, second.maxX - 340 - PanelGeometry.screenMargin))
+                XCTAssertEqual(PanelGeometry.maximumHeight(topLeft: topLeft, visibleFrame: visible), floor(visible.height * 0.85))
+            }
+        }
+    }
+
     func testShortDisplayMayShrinkBelowNormalMinimum() {
         let visible = NSRect(x: 0, y: 0, width: 500, height: 200)
         let maximum = PanelGeometry.maximumHeight(
