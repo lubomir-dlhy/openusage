@@ -143,6 +143,20 @@ enum PanelGeometry {
     static let screenMargin: CGFloat = 8
     static let minimumHeight: CGFloat = 200
 
+    /// macOS keeps a hidden status item's button but parks it across the main screen's bottom edge,
+    /// where a panel has no room below it and collapses to one point.
+    static func isHidden(_ buttonRect: NSRect, screens: [NSRect]) -> Bool {
+        !screens.contains { $0.contains(buttonRect) }
+    }
+
+    /// Stands in for a hidden status item: the menu bar spot above the pointer. Never empty and inside
+    /// `screen`, because the panel takes its screen from what the anchor intersects.
+    static func fallbackAnchor(pointer: NSPoint, screen: NSRect, visibleFrame: NSRect) -> NSRect {
+        let x = min(max(pointer.x, screen.minX), screen.maxX - 1)
+        let bottom = min(visibleFrame.maxY, screen.maxY - 1)
+        return NSRect(x: x, y: bottom, width: 1, height: screen.maxY - bottom)
+    }
+
     static func clampedTopLeft(below buttonRect: NSRect, width: CGFloat, visibleFrame: NSRect?) -> NSPoint {
         var x = buttonRect.minX
         if let visibleFrame {

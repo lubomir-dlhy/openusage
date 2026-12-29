@@ -8,6 +8,8 @@ A fresh install opens a welcome screen instead of turning providers on by itself
 
 When no provider is on, the dashboard shows **Choose Providers**, which opens Customize.
 
+If macOS hides the menu bar icon because the menu bar is full, the global shortcut still opens the dashboard, below the menu bar at the pointer.
+
 Updates never change the providers you already have on or off — but when an update ships a provider you've never seen, a local check runs once for just that provider and turns it on only if you actually have the tool. See [Which Providers Are On](provider-enablement.md) for the full lifecycle.
 
 Each provider card leads with its **Always Visible** metrics. When a card is collapsed, On Demand metrics and quick links are hidden behind the in-card caret at the bottom. Click it to expand: a thin line marks the boundary after Always Visible, followed by the On Demand rows and quick links, with the caret at the bottom of the card. Click the caret again to collapse. Open cards stay open across popover closes and app restarts. A provider with neither On Demand metrics nor quick links shows no line or caret.

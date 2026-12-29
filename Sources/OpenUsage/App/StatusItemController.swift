@@ -322,6 +322,16 @@ final class StatusItemController: NSObject {
         showPanel()
     }
 
+    private func panelAnchor(for buttonRect: NSRect) -> NSRect {
+        guard PanelGeometry.isHidden(buttonRect, screens: NSScreen.screens.map(\.frame)) else { return buttonRect }
+        let pointer = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? NSScreen.main else {
+            return buttonRect
+        }
+        AppLog.info(.statusItem, "Status item is hidden at \(NSStringFromRect(buttonRect)); opening the panel above the pointer")
+        return PanelGeometry.fallbackAnchor(pointer: pointer, screen: screen.frame, visibleFrame: screen.visibleFrame)
+    }
+
     private func showPanel() {
         guard let button = statusItem.button, let buttonWindow = button.window else {
             AppLog.error(.statusItem, "Cannot show panel: status item has no button")
@@ -331,7 +341,7 @@ final class StatusItemController: NSObject {
         // Record the display before changing the visibility signal. That signal makes SwiftUI
         // immediately clamp the measured height; without the display anchor the clamp falls back to
         // the fixed opening guess, making large and small displays open at the same height.
-        heightController.prepareForOpening(below: buttonRectOnScreen)
+        heightController.prepareForOpening(below: panelAnchor(for: buttonRectOnScreen))
         // Mark the popover on-screen before laying out, so the egg's animation loops mount their
         // `TimelineView` clocks in time for the first displayed frame. Read by the SwiftUI egg via
         // `\.popoverIsVisible`; a closed popover keeps the loops unmounted, so a left-on egg costs no CPU.
