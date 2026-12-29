@@ -1,5 +1,72 @@
 # Changelog
 
+## v0.7.21
+
+### Bug Fixes
+- The dashboard opens above other apps' windows on macOS 27 ([#19](https://github.com/lubomir-dlhy/openusage/pull/19), upstream [#1782](https://github.com/robinebers/openusage/pull/1782)) by @lubomir-dlhy
+- The dashboard opens at full height when macOS hides the menu bar icon ([#62](https://github.com/lubomir-dlhy/openusage/pull/62), upstream [#1837](https://github.com/robinebers/openusage/pull/1837)) by @lubomir-dlhy
+- Long usage-log scans no longer run out of file descriptors ([#22](https://github.com/lubomir-dlhy/openusage/pull/22)) by @lubomir-dlhy
+- Harden the in-process Antigravity conversation reader ([#34](https://github.com/lubomir-dlhy/openusage/pull/34)) by @lubomir-dlhy
+- Small fixes to the accounts table, account form and settings ([#29](https://github.com/lubomir-dlhy/openusage/pull/29)) by @lubomir-dlhy
+- Adding an account keeps other providers' metrics and stars, and a failed icon save is logged and keeps the previous icon ([#32](https://github.com/lubomir-dlhy/openusage/pull/32)) by @lubomir-dlhy
+
+### Refactor
+- Remove unused and duplicate fork code ([#31](https://github.com/lubomir-dlhy/openusage/pull/31)) by @lubomir-dlhy
+
+### Chores
+- Update Sparkle to 2.11.1 for its updater security fixes ([#19](https://github.com/lubomir-dlhy/openusage/pull/19), [#62](https://github.com/lubomir-dlhy/openusage/pull/62)) by @lubomir-dlhy
+- First usage-log scan is 6–10x faster, and only the logs that decide a card's spend are read ([#27](https://github.com/lubomir-dlhy/openusage/pull/27), [#28](https://github.com/lubomir-dlhy/openusage/pull/28)) by @lubomir-dlhy
+- Read only new lines of growing pi and Grok sessions ([#26](https://github.com/lubomir-dlhy/openusage/pull/26)) by @lubomir-dlhy
+- Read Antigravity conversation databases in-process ([#25](https://github.com/lubomir-dlhy/openusage/pull/25)) by @lubomir-dlhy
+- Skip rescanning an unchanged OpenCode database ([#24](https://github.com/lubomir-dlhy/openusage/pull/24)) by @lubomir-dlhy
+- Stop re-checking denied Copilot organizations on every refresh ([#23](https://github.com/lubomir-dlhy/openusage/pull/23)) by @lubomir-dlhy
+- The CLI answers fresh cached reads without starting the login shell, and refreshes all accounts of a family at once ([#21](https://github.com/lubomir-dlhy/openusage/pull/21), [#40](https://github.com/lubomir-dlhy/openusage/pull/40)) by @lubomir-dlhy
+- Keep only a small copy of custom account icons in memory ([#39](https://github.com/lubomir-dlhy/openusage/pull/39)) by @lubomir-dlhy
+- Stop the countdown clocks while the popover is closed ([#41](https://github.com/lubomir-dlhy/openusage/pull/41)) by @lubomir-dlhy
+- Save the log parse cache at most once an hour, and continue a timed-out log scan instead of starting over ([#47](https://github.com/lubomir-dlhy/openusage/pull/47), [#57](https://github.com/lubomir-dlhy/openusage/pull/57)) by @lubomir-dlhy
+- A stuck login read no longer holds up other providers ([#50](https://github.com/lubomir-dlhy/openusage/pull/50)) by @lubomir-dlhy
+- Ask macOS for the Launch at Login status only when needed ([#51](https://github.com/lubomir-dlhy/openusage/pull/51)) by @lubomir-dlhy
+- The local HTTP API reuses encoded usage and frees stalled connections ([#52](https://github.com/lubomir-dlhy/openusage/pull/52)) by @lubomir-dlhy
+- Copy a share card without redrawing the dashboard ([#54](https://github.com/lubomir-dlhy/openusage/pull/54)) by @lubomir-dlhy
+- Update actions/checkout in the upstream workflows ([#20](https://github.com/lubomir-dlhy/openusage/pull/20)) by @lubomir-dlhy
+
+---
+
+### Changelog
+**Full Changelog**: [v0.7.20...v0.7.21](https://github.com/lubomir-dlhy/openusage/compare/v0.7.20...v0.7.21)
+
+- [fc828607](https://github.com/lubomir-dlhy/openusage/commit/fc828607b70217f6cd511ed598a565976f5eda14) fix(menu-bar): keep the dashboard above other apps by @lubomir-dlhy
+- [0c5e8859](https://github.com/lubomir-dlhy/openusage/commit/0c5e88597a6bca565d08fad982a10f59a4eb1f1a) chore(deps): bump Sparkle from 2.10.0 to 2.11.0 by @lubomir-dlhy
+- [3c9b8fb7](https://github.com/lubomir-dlhy/openusage/commit/3c9b8fb7a57bdf23f0e020e172955c9810e08894) ci: update actions/checkout in the upstream workflows by @lubomir-dlhy
+- [b4665904](https://github.com/lubomir-dlhy/openusage/commit/b46659047bfeb3665d1b39e9fd695925e45e4abd) perf(cli): answer fresh cached reads without starting the login shell by @lubomir-dlhy
+- [4a9c458b](https://github.com/lubomir-dlhy/openusage/commit/4a9c458bc08e7ff4001c2d654d4303c81fab1ef7) fix(subprocess): release pipe descriptors after every call by @lubomir-dlhy
+- [d1af7246](https://github.com/lubomir-dlhy/openusage/commit/d1af724672bd6e63dbed613623bb6c1560d3096a) perf(copilot): stop re-checking denied organizations every refresh by @lubomir-dlhy
+- [0d4977da](https://github.com/lubomir-dlhy/openusage/commit/0d4977da1228a853dad072d730a378ad5d5cdb84) perf(opencode): skip rescanning an unchanged database by @lubomir-dlhy
+- [2e71cce7](https://github.com/lubomir-dlhy/openusage/commit/2e71cce7f38a3b19f72e969f1e5d811112942340) perf(antigravity): read conversation databases in-process by @lubomir-dlhy
+- [e1c16971](https://github.com/lubomir-dlhy/openusage/commit/e1c16971456e6b02f9055e1e189da14b4272ec6a) perf(logs): read only new lines of growing pi and Grok sessions by @lubomir-dlhy
+- [4bcf471d](https://github.com/lubomir-dlhy/openusage/commit/4bcf471d37a960fbdcd3215e1207b9b9fd603288) perf(logs): parse log timestamps without the shared formatter by @lubomir-dlhy
+- [10fb1594](https://github.com/lubomir-dlhy/openusage/commit/10fb1594944eca01427689a98af9e621b62379cb) perf(claude): read only the session logs that decide a card's spend by @lubomir-dlhy
+- [9a025950](https://github.com/lubomir-dlhy/openusage/commit/9a025950abe228c16efdd4bbf194bbfa4cc486cc) refactor(ui): simplify the accounts table, account form and billing by @lubomir-dlhy
+- [4229701a](https://github.com/lubomir-dlhy/openusage/commit/4229701a4548d2ef90fdbc8dd240c039c4e5b53c) refactor(claude): remove the unused profile plan mapper by @lubomir-dlhy
+- [b1b541b5](https://github.com/lubomir-dlhy/openusage/commit/b1b541b5c5e972723c1e33379f9f062a9c94c44d) refactor(providers): drop unused account property and duplicate factories by @lubomir-dlhy
+- [27528da0](https://github.com/lubomir-dlhy/openusage/commit/27528da081a2e38707438ab5aab0e4dd081c1bfb) refactor(accounts): remove unused account store code by @lubomir-dlhy
+- [c54916b9](https://github.com/lubomir-dlhy/openusage/commit/c54916b9543f222048da3f3a8f1a8afaa1887f07) chore: tidy misplaced and outdated comments by @lubomir-dlhy
+- [d948ea97](https://github.com/lubomir-dlhy/openusage/commit/d948ea977754c75b7600c8a4f7199b5a88aa2dc8) fix(accounts): keep other providers' metrics and stars when an account is added by @lubomir-dlhy
+- [2d7735f5](https://github.com/lubomir-dlhy/openusage/commit/2d7735f5593fae14310e708ab5e612311ab79873) fix(accounts): log a failed icon save and keep the previous icon by @lubomir-dlhy
+- [4162d9e3](https://github.com/lubomir-dlhy/openusage/commit/4162d9e3aeb017c9ef31e74e162903b7b2e10231) fix(antigravity): harden the in-process conversation reader by @lubomir-dlhy
+- [84c52dd9](https://github.com/lubomir-dlhy/openusage/commit/84c52dd91f3afd0abd9b55063b48f936a065e697) perf(accounts): keep only a small copy of custom icons in memory by @lubomir-dlhy
+- [b6b9d9ae](https://github.com/lubomir-dlhy/openusage/commit/b6b9d9aeccbaa5f0d3500d80302b7dd3ec343c6a) perf(cli): refresh all accounts of a family at the same time by @lubomir-dlhy
+- [7bf2e03a](https://github.com/lubomir-dlhy/openusage/commit/7bf2e03a3c944b94888474050eb5ad1bb8b7b99d) perf(popover): stop the countdown clocks while the popover is closed by @lubomir-dlhy
+- [7cfbe37c](https://github.com/lubomir-dlhy/openusage/commit/7cfbe37c041d2ee6ed208f73366b7eec06c0f403) perf(logs): save the log parse cache at most once an hour by @lubomir-dlhy
+- [bd473691](https://github.com/lubomir-dlhy/openusage/commit/bd473691bf699a9b265b09fe23df4c415c631a17) perf(refresh): keep a stuck login read from holding up other providers by @lubomir-dlhy
+- [3c97c9cf](https://github.com/lubomir-dlhy/openusage/commit/3c97c9cfae0e2b43d3caf8fb36879a7172e1fb31) perf(settings): ask macOS for the Launch at Login status only when needed by @lubomir-dlhy
+- [5843f904](https://github.com/lubomir-dlhy/openusage/commit/5843f9048ba14360496d8c454e0b1f0c44f2de68) perf(local-api): reuse encoded usage and free stalled connections by @lubomir-dlhy
+- [d3bc489f](https://github.com/lubomir-dlhy/openusage/commit/d3bc489f6f3e3d99c0c0d4e78d7e35cd4e8f90ff) perf(share): copy a share card without redrawing the dashboard by @lubomir-dlhy
+- [ac8d115e](https://github.com/lubomir-dlhy/openusage/commit/ac8d115e2e341dcdbe6a629c938fca0803b0eb12) perf(logs): continue a timed-out log scan instead of starting over by @lubomir-dlhy
+- [c4ce0498](https://github.com/lubomir-dlhy/openusage/commit/c4ce04987a79c7140a11d402c8d5a907eea41174) fix(ui): keep the original accounts design and fix its small problems by @lubomir-dlhy
+- [eab8360f](https://github.com/lubomir-dlhy/openusage/commit/eab8360fe05c21f137e7fc15696a773440356e48) chore(deps): bump Sparkle from 2.11.0 to 2.11.1 by @lubomir-dlhy
+- [d35ce383](https://github.com/lubomir-dlhy/openusage/commit/d35ce38329d619d9f60b56c59fe4834183e098b7) fix(panel): open at full height when macOS hides the menu bar item by @lubomir-dlhy
+
 ## v0.7.20
 
 ### Bug Fixes
