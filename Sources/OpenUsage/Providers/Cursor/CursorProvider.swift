@@ -156,6 +156,13 @@ final class CursorProvider: ProviderRuntime {
             }
         }
 
+        if let meters = try? CursorUsageMapper.mapUsage(
+            usage: usage, planName: planInfoName, creditGrants: nil, stripeBalanceCents: 0,
+            unified: isMerged ? CursorUnifiedBilling() : nil
+        ) {
+            ProviderRefreshContext.showMeters(meters.lines)
+        }
+
         if isMerged {
             var mapped = try CursorUsageMapper.mapUsage(
                 usage: usage,

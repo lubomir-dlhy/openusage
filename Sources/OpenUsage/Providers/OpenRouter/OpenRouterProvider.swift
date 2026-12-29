@@ -60,6 +60,9 @@ final class OpenRouterProvider: ProviderRuntime {
         // the balance and `/key` the tier + period spend; OpenRouter gates some endpoints to specific key
         // types, so one returning 403 must not blank out the data the other returned.
         let credits = await load { try await usageClient.fetchCredits(apiKey: auth.apiKey) }
+        if case .success(let data) = credits {
+            ProviderRefreshContext.showMeters(OpenRouterUsageMapper.creditsLines(from: data))
+        }
         let key = await load { try await usageClient.fetchKey(apiKey: auth.apiKey) }
 
         var lines: [MetricLine] = []

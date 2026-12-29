@@ -90,6 +90,8 @@ final class CodexProvider: ProviderRuntime {
         ] + WidgetDescriptor.spendTiles(provider: provider)
     }
 
+    var loginSource: String? { authStore.configDirOverride }
+
     func hasLocalCredentials() async -> Bool {
         // Same sources as `refresh()`: auth.json candidates first, keychain as the fallback. Only a
         // usable access token counts (see `hasUsableAccessToken`) — an API-key-only auth.json can't
@@ -182,6 +184,7 @@ final class CodexProvider: ProviderRuntime {
         let response = try await fetchUsageWithRetry(accessToken: accessToken, authState: &authState, onDisk: &onDisk)
         // The access token may have rotated during the usage fetch's refresh-and-retry; read the live one.
         let currentToken = authState.auth.tokens?.accessToken ?? accessToken
+        await showMeters(from: response, onDisk: onDisk)
         let resetCredits = await fetchResetCreditsBestEffort(
             accessToken: currentToken,
             accountID: authState.auth.tokens?.accountID
@@ -193,6 +196,17 @@ final class CodexProvider: ProviderRuntime {
         )
 
         return await snapshot(mapped: mapped)
+    }
+
+    private func showMeters(from response: HTTPResponse, onDisk: CodexAuthState) async {
+        guard let mapped = try? CodexUsageMapper.mapUsageResponse(response, now: now()) else { return }
+        if authStore.expectedIdentity != nil {
+            // An account card must still own the login. Skip Keychain logins: the re-read could prompt.
+            if case .keychain = onDisk.source { return }
+            guard await authStore.isCurrent(onDisk) else { return }
+        }
+        // The reset-credit request decides that row, so it isn't final yet.
+        ProviderRefreshContext.showMeters(mapped.lines.filter { $0.label != "Rate Limit Resets" })
     }
 
     func snapshot(mapped initial: CodexMappedUsage) async -> ProviderSnapshot {

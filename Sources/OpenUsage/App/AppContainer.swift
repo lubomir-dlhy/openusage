@@ -115,9 +115,9 @@ final class AppContainer {
             resolveDisplayName: { [accounts] in accounts.resolvedDisplayName(cardID: $0) }
         )
         let iCloudSync = ICloudUsageSyncStore(dataStore: dataStore)
-        // Re-enabling a provider should fetch it promptly, so clear any leftover failure backoff before
-        // the enablement wake refreshes. `weak` breaks the cycle (dataStore already captures enablement).
-        enablement.onProviderEnabled = { [weak dataStore] id in dataStore?.clearFailureBackoff(for: id) }
+        // Re-enabling a provider should fetch it promptly. `weak` breaks the cycle (dataStore already
+        // captures enablement).
+        enablement.onProviderEnabled = { [weak dataStore] id in dataStore?.providerWasEnabled(id) }
         enablement.onChange = { [weak dataStore, weak iCloudSync] in
             dataStore?.providerEnablementDidChange()
             iCloudSync?.scheduleWrite()
@@ -175,6 +175,7 @@ final class AppContainer {
             claudeCards: accountAssembly.claudeCards,
             defaultClaudeExtraLogRoots: accountAssembly.defaultClaudeExtraLogRoots,
             defaultClaudeConfigDirs: accountAssembly.defaultClaudeConfigDirs,
+            codex: accountAssembly.codex,
             claudeIdentityKeys: accountAssembly.identityKeysByCard,
             layout: layout,
             dataStore: dataStore,
@@ -215,15 +216,17 @@ final class AppContainer {
     /// Watch `AccountsStore` and, on each change, rebuild the runtimes + registry from the current
     /// accounts and apply them in place to the live stores (same instances, so the refresh loop / local
     /// API stays valid), then fetch. Captures the stores (not `self`), mirroring `refreshTask`.
-    private static func startAccountsObserver(
+    static func startAccountsObserver(
         accounts: AccountsStore,
         claudeCards: [ClaudeAccountCard],
         defaultClaudeExtraLogRoots: [URL],
         defaultClaudeConfigDirs: [String],
+        codex: CodexAccountDiscovery,
         claudeIdentityKeys: [String: String],
         layout: LayoutStore,
         dataStore: WidgetDataStore,
-        onRebuild: @escaping @MainActor ([ProviderRuntime]) -> Void
+        onRebuild: @escaping @MainActor ([ProviderRuntime]) -> Void,
+        refresh: @escaping @MainActor (WidgetDataStore) async -> Void = { await $0.refreshAll() }
     ) -> Task<Void, Never> {
         Task { @MainActor in
             for await _ in NotificationCenter.default.notifications(named: AccountsStore.didChangeNotification) {
@@ -232,6 +235,7 @@ final class AppContainer {
                     claudeCards: claudeCards,
                     defaultClaudeExtraLogRoots: defaultClaudeExtraLogRoots,
                     defaultClaudeConfigDirs: defaultClaudeConfigDirs,
+                    codex: codex,
                     claudeIdentityKeys: claudeIdentityKeys
                 )
                 let registry = WidgetRegistry.from(providers)
@@ -242,7 +246,8 @@ final class AppContainer {
                 // A replaced icon keeps its file name (so the IconSource is unchanged) — drop the strip's
                 // content-keyed cache so the new image is rendered.
                 MenuBarStripRenderer.invalidateCache()
-                await dataStore.refreshAll()
+                // Not awaited: the next account change must not wait for this fetch.
+                Task { await refresh(dataStore) }
             }
         }
     }
