@@ -53,7 +53,7 @@ final class ChangeDuringRefreshTests: XCTestCase {
         var finish: [CheckedContinuation<Void, Never>] = []
         let observer = AppContainer.startAccountsObserver(
             accounts: accounts, claudeCards: [], defaultClaudeExtraLogRoots: [], defaultClaudeConfigDirs: [],
-            claudeIdentityKeys: [:], layout: layout, dataStore: store, onRebuild: { _ in },
+            codex: CodexAccountDiscovery(), claudeIdentityKeys: [:], layout: layout, dataStore: store, onRebuild: { _ in },
             refresh: { _ in
                 started += 1
                 await withCheckedContinuation { finish.append($0) }
@@ -76,6 +76,57 @@ final class ChangeDuringRefreshTests: XCTestCase {
         accounts.removeAccount(id: added.id)
         await waitUntil { layout.registry.provider(id: added.id) == nil }
         XCTAssertNil(layout.registry.provider(id: added.id))
+    }
+
+    func testAnAccountEditKeepsFoundCodexCardsAndTheirSavedNumbers() async throws {
+        let defaults = makeDefaults()
+        let accounts = AccountsStore(defaults: defaults)
+        let codex = CodexAccountDiscovery(cards: try ["a", "b"].map { name in
+            CodexAccountCard(
+                id: "codex@\(name)",
+                identity: try XCTUnwrap(CodexAccountIdentity(accountID: name, email: "\(name)@example.com")),
+                displayName: name, authHomes: ["/nonexistent/\(name)"], writableAuthHomes: [],
+                piCredentialSources: [], claimsPiUsage: false
+            )
+        })
+        let ids = codex.cards.map(\.id)
+        let cache = ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots")
+        for id in ids {
+            cache.store(ProviderSnapshot(
+                providerID: id, displayName: id,
+                lines: [.progress(label: "Session", used: 42, limit: 100, format: .percent)]
+            ))
+        }
+        let providers = ProviderCatalog.make(accounts: accounts, defaults: defaults, codex: codex)
+        let registry = WidgetRegistry.from(providers)
+        let layout = LayoutStore(registry: registry, defaults: defaults)
+        let store = WidgetDataStore(
+            registry: registry, providers: providers, cache: cache,
+            defaults: defaults, isProviderEnabled: { _ in false }
+        )
+        var rebuilds = 0
+        let observer = AppContainer.startAccountsObserver(
+            accounts: accounts, claudeCards: [], defaultClaudeExtraLogRoots: [], defaultClaudeConfigDirs: [],
+            codex: codex, claudeIdentityKeys: [:], layout: layout, dataStore: store,
+            onRebuild: { _ in rebuilds += 1 }, refresh: { _ in }
+        )
+        defer { observer.cancel() }
+        await waitUntil {
+            if rebuilds == 0 { NotificationCenter.default.post(name: AccountsStore.didChangeNotification, object: nil) }
+            return rebuilds > 0
+        }
+
+        let added = accounts.addAccount(providerID: "claude", label: "Work", configDir: "/nonexistent/work")
+        await waitUntil { layout.registry.provider(id: added.id) != nil }
+        accounts.removeAccount(id: added.id)
+        await waitUntil { layout.registry.provider(id: added.id) == nil }
+
+        let saved = ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots").loadSnapshots(providerIDs: ids)
+        for id in ids {
+            XCTAssertNotNil(layout.registry.provider(id: id), "\(id) must keep its card")
+            XCTAssertEqual(used(store, id), 42)
+            XCTAssertNotNil(saved[id], "\(id) must keep its saved numbers")
+        }
     }
 
     func testACardRemovedDuringItsRefreshLeavesNothingBehind() async {

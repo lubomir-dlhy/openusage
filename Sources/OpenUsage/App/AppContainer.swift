@@ -175,6 +175,7 @@ final class AppContainer {
             claudeCards: accountAssembly.claudeCards,
             defaultClaudeExtraLogRoots: accountAssembly.defaultClaudeExtraLogRoots,
             defaultClaudeConfigDirs: accountAssembly.defaultClaudeConfigDirs,
+            codex: accountAssembly.codex,
             claudeIdentityKeys: accountAssembly.identityKeysByCard,
             layout: layout,
             dataStore: dataStore,
@@ -220,6 +221,7 @@ final class AppContainer {
         claudeCards: [ClaudeAccountCard],
         defaultClaudeExtraLogRoots: [URL],
         defaultClaudeConfigDirs: [String],
+        codex: CodexAccountDiscovery,
         claudeIdentityKeys: [String: String],
         layout: LayoutStore,
         dataStore: WidgetDataStore,
@@ -233,6 +235,7 @@ final class AppContainer {
                     claudeCards: claudeCards,
                     defaultClaudeExtraLogRoots: defaultClaudeExtraLogRoots,
                     defaultClaudeConfigDirs: defaultClaudeConfigDirs,
+                    codex: codex,
                     claudeIdentityKeys: claudeIdentityKeys
                 )
                 let registry = WidgetRegistry.from(providers)
