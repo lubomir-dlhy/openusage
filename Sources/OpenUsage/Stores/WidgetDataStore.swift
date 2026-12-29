@@ -246,6 +246,7 @@ final class WidgetDataStore {
         refreshingProviderIDs.remove(id)
         clearEarlyMeters(for: id)
         failureRetryAfter[id] = nil
+        networkFailedProviderIDs.remove(id)
         providerErrors[id] = nil
         localSnapshots[id] = nil
         snapshots[id] = nil
