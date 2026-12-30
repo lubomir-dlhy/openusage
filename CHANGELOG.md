@@ -1,5 +1,57 @@
 # Changelog
 
+## v0.7.22
+
+### Bug Fixes
+- Replacing an account's login never shows the old account's numbers on the new one, and editing an account keeps the Codex cards that were already found ([#58](https://github.com/lubomir-dlhy/openusage/pull/58)) by @lubomir-dlhy
+- A replaced account no longer inherits the old account's offline retry ([#38](https://github.com/lubomir-dlhy/openusage/pull/38)) by @lubomir-dlhy
+
+### Chores
+- The main meters show before slower optional requests finish, also for Copilot and Antigravity ([#37](https://github.com/lubomir-dlhy/openusage/pull/37)) ([#55](https://github.com/lubomir-dlhy/openusage/pull/55)) by @lubomir-dlhy
+- Independent provider requests are sent together, and account changes apply during a running refresh ([#60](https://github.com/lubomir-dlhy/openusage/pull/60)) ([#58](https://github.com/lubomir-dlhy/openusage/pull/58)) by @lubomir-dlhy
+- Offline failures retry as soon as the network is back ([#38](https://github.com/lubomir-dlhy/openusage/pull/38)) by @lubomir-dlhy
+- The dashboard opens without redrawing every row, a change redraws only its own card, and drag-to-reorder moves only the lifted card ([#30](https://github.com/lubomir-dlhy/openusage/pull/30)) ([#43](https://github.com/lubomir-dlhy/openusage/pull/43)) ([#35](https://github.com/lubomir-dlhy/openusage/pull/35)) by @lubomir-dlhy
+- Launch and the CLI no longer wait 5 seconds for a slow login shell ([#44](https://github.com/lubomir-dlhy/openusage/pull/44)) ([#56](https://github.com/lubomir-dlhy/openusage/pull/56)) by @lubomir-dlhy
+- Finished spend totals are reused when local logs have not changed, large histories use less memory, and Claude cards share session ownership ([#36](https://github.com/lubomir-dlhy/openusage/pull/36)) ([#42](https://github.com/lubomir-dlhy/openusage/pull/42)) ([#48](https://github.com/lubomir-dlhy/openusage/pull/48)) by @lubomir-dlhy
+- Unlisted model names are priced without re-reading the catalog ([#49](https://github.com/lubomir-dlhy/openusage/pull/49)) by @lubomir-dlhy
+- Daily history and iCloud history are written only when they changed ([#46](https://github.com/lubomir-dlhy/openusage/pull/46)) ([#33](https://github.com/lubomir-dlhy/openusage/pull/33)) by @lubomir-dlhy
+- Logins that are not in the Keychain no longer start the security tool ([#45](https://github.com/lubomir-dlhy/openusage/pull/45)) by @lubomir-dlhy
+- Codex reset credits and the renewal date are asked for hourly, and Antigravity stops after both cloud hosts stay silent ([#59](https://github.com/lubomir-dlhy/openusage/pull/59)) ([#61](https://github.com/lubomir-dlhy/openusage/pull/61)) by @lubomir-dlhy
+
+---
+
+### Changelog
+**Full Changelog**: [v0.7.21...v0.7.22](https://github.com/lubomir-dlhy/openusage/compare/v0.7.21...v0.7.22)
+
+- [59e4d69a](https://github.com/lubomir-dlhy/openusage/commit/59e4d69a3416dfdafc1b8b6362f56c705109b620) perf(sync): stop rewriting and re-reading unchanged iCloud history by @lubomir-dlhy
+- [e7f9c908](https://github.com/lubomir-dlhy/openusage/commit/e7f9c908b9cb0875528954d6ed47890a9cc562d0) perf(logs): reuse finished spend totals when local logs have not changed by @lubomir-dlhy
+- [adede93e](https://github.com/lubomir-dlhy/openusage/commit/adede93e74bcdd3effea2e202d24f964cc85ba05) perf(dashboard): move only the lifted card while dragging by @lubomir-dlhy
+- [155f7497](https://github.com/lubomir-dlhy/openusage/commit/155f7497433e99784673e9fc11ddc77df0af1e2a) perf(refresh): show main meters before optional requests finish by @lubomir-dlhy
+- [c8e5e4e5](https://github.com/lubomir-dlhy/openusage/commit/c8e5e4e59eaf137acef253e97656e5727240b248) perf(popover): open the dashboard without re-rendering every row by @lubomir-dlhy
+- [bd633321](https://github.com/lubomir-dlhy/openusage/commit/bd633321c124015b2b3332760fdb5e2434cd716f) perf(refresh): retry offline failures as soon as the network is back by @lubomir-dlhy
+- [e9d85feb](https://github.com/lubomir-dlhy/openusage/commit/e9d85febb3318aec472e85be212fbb4efd5032f3) style(dashboard): keep the overlay block so parallel changes merge cleanly by @lubomir-dlhy
+- [78292f43](https://github.com/lubomir-dlhy/openusage/commit/78292f43046771b960b71f1132f0ffe107f9650b) refactor(popover): take PopoverClock from the stopped-clocks change by @lubomir-dlhy
+- [df588bd3](https://github.com/lubomir-dlhy/openusage/commit/df588bd31e6e9bf0ad701e4b84f9e9078493041e) perf(logs): share repeated texts and total large histories in batches by @lubomir-dlhy
+- [da409930](https://github.com/lubomir-dlhy/openusage/commit/da4099306e97d1c74fb84b8dcf778a0ae0665543) perf(dashboard): redraw one card instead of all of them by @lubomir-dlhy
+- [330d5f25](https://github.com/lubomir-dlhy/openusage/commit/330d5f254dbc6c77911cd785c6b6becc3452567a) perf(launch): keep a slow login shell running and save its settings by @lubomir-dlhy
+- [1bc4e77d](https://github.com/lubomir-dlhy/openusage/commit/1bc4e77d3e3fc648052c2b4f92882bff8c779b58) perf(keychain): skip the security tool when a login is not in the Keychain by @lubomir-dlhy
+- [fd36704c](https://github.com/lubomir-dlhy/openusage/commit/fd36704cdcbfd929b95e53164d01a2c04b6cc3cd) perf(cache): write each card's daily history only when it changed by @lubomir-dlhy
+- [eb76346d](https://github.com/lubomir-dlhy/openusage/commit/eb76346dd006c89cc2e8004ed1587ffdb34b6430) perf(claude): share session ownership between cards by @lubomir-dlhy
+- [565cf710](https://github.com/lubomir-dlhy/openusage/commit/565cf71042693eddf3746e3c413165748b5e898b) docs(claude): describe shared session ownership by @lubomir-dlhy
+- [bf83c302](https://github.com/lubomir-dlhy/openusage/commit/bf83c3026f6749b2a8087b5f1ed37a866443cea1) perf(pricing): look up unlisted model names without re-reading the catalog by @lubomir-dlhy
+- [329d99fc](https://github.com/lubomir-dlhy/openusage/commit/329d99fc30e8dc2ee77b749bdf334d8ee35c9ca5) perf(refresh): early meters for Copilot and Antigravity, skip silent ports by @lubomir-dlhy
+- [535d5f05](https://github.com/lubomir-dlhy/openusage/commit/535d5f053954f694ffd3b6a0e5f4096c6e74ecbe) perf(cli): stop the 5 s stall when a read starts the login shell in a terminal by @lubomir-dlhy
+- [9eaf4a54](https://github.com/lubomir-dlhy/openusage/commit/9eaf4a54e4f3dc51ebed79dcc1adf5e56dacd7c0) perf(refresh): apply account and provider changes during a running refresh by @lubomir-dlhy
+- [0b1c345c](https://github.com/lubomir-dlhy/openusage/commit/0b1c345c7282364a8b41fb5437b5ebe5976d1417) perf(refresh): send independent provider requests together by @lubomir-dlhy
+- [d5dc62f3](https://github.com/lubomir-dlhy/openusage/commit/d5dc62f3cbc9b83a993cf0303a9ac32647c0d05b) fix(refresh): never show a replaced account the old account's numbers by @lubomir-dlhy
+- [ac2cadbc](https://github.com/lubomir-dlhy/openusage/commit/ac2cadbccdbbae22bc454cbbbe6fd54ed1986cf0) refactor(refresh): keep the login generations beside the runtimes by @lubomir-dlhy
+- [4f06a409](https://github.com/lubomir-dlhy/openusage/commit/4f06a409bcd57d03bb2ac3b9f03cfbc38137fef5) perf(codex): ask for reset credits and the renewal date hourly by @lubomir-dlhy
+- [ad50ef27](https://github.com/lubomir-dlhy/openusage/commit/ad50ef27e9dc06b6b77c04fc9deff5fcc5566a99) perf(antigravity): stop after both cloud hosts stay silent by @lubomir-dlhy
+- [aaf2660c](https://github.com/lubomir-dlhy/openusage/commit/aaf2660c7f872d791b576acdf00253615b163f99) refactor(cursor): keep the spend rows code as on main by @lubomir-dlhy
+- [060a55e4](https://github.com/lubomir-dlhy/openusage/commit/060a55e497faa8d42401091b04887c66834127b1) test: make the shared fakes safe for overlapping requests by @lubomir-dlhy
+- [c3c4ea1b](https://github.com/lubomir-dlhy/openusage/commit/c3c4ea1b427c0e16bfb0281a6ffc086d4abea379) fix(accounts): keep found Codex cards when an account is edited by @lubomir-dlhy
+- [9eca09e0](https://github.com/lubomir-dlhy/openusage/commit/9eca09e0bc31fd059a8741c651550325de81e03c) fix(refresh): forget a replaced account's offline failure by @lubomir-dlhy
+
 ## v0.7.21
 
 ### Bug Fixes
