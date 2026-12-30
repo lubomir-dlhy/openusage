@@ -47,6 +47,40 @@ struct SessionFolder {
     var ownsCowork: Bool?
 }
 
+/// Listing never follows links, so every file in a folder shares the folder's answers.
+struct SessionFolders {
+    let coworkPrefix: String
+    let defaultProjectPrefixes: [String]
+    let organizationID: String?
+    let accountID: String?
+    private var known: [String: SessionFolder] = [:]
+
+    init(coworkPrefix: String, defaultProjectPrefixes: [String], organizationID: String?, accountID: String?) {
+        self.coworkPrefix = coworkPrefix
+        self.defaultProjectPrefixes = defaultProjectPrefixes
+        self.organizationID = organizationID
+        self.accountID = accountID
+    }
+
+    mutating func folder(of file: JSONLScanning.DiscoveredFile) -> SessionFolder {
+        let path = String(file.path[..<(file.path.lastIndex(of: "/") ?? file.path.startIndex)])
+        if let folder = known[path] { return folder }
+        let canonicalPath = URL(fileURLWithPath: path).resolvingSymlinksInPath().path + "/"
+        var folder = SessionFolder(
+            holdsAgents: (path + "/").contains("/subagents/"),
+            isInDefaultHome: defaultProjectPrefixes.contains { canonicalPath.hasPrefix($0) }
+        )
+        if canonicalPath.hasPrefix(coworkPrefix) {
+            let components = canonicalPath.dropFirst(coworkPrefix.count).split(separator: "/")
+            folder.ownsCowork = components.count > 1
+                && components[1].lowercased() == organizationID
+                && (accountID == nil || components[0].lowercased() == accountID)
+        }
+        known[path] = folder
+        return folder
+    }
+}
+
 extension ClaudeLogUsageScanner {
     /// Both direct agents and workflow agents belong to the session above `subagents/`.
     /// Resolve that session before reading bridge ownership or looking up Desktop's session index.

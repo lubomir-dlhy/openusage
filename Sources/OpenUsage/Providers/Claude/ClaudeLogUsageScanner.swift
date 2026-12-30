@@ -357,25 +357,12 @@ actor ClaudeLogUsageScanner {
         let defaultProjectPrefixes = claimsDefaultHome
             ? defaultConfigRoots().map { $0.appendingPathComponent("projects").resolvingSymlinksInPath().path + "/" }
             : []
-        // Listing never follows links, so every file in a folder shares the folder's answers.
-        var folders: [String: SessionFolder] = [:]
-        func folder(of file: JSONLScanning.DiscoveredFile) -> SessionFolder {
-            let path = String(file.path[..<(file.path.lastIndex(of: "/") ?? file.path.startIndex)])
-            if let known = folders[path] { return known }
-            let canonicalPath = URL(fileURLWithPath: path).resolvingSymlinksInPath().path + "/"
-            var folder = SessionFolder(
-                holdsAgents: (path + "/").contains("/subagents/"),
-                isInDefaultHome: defaultProjectPrefixes.contains { canonicalPath.hasPrefix($0) }
-            )
-            if canonicalPath.hasPrefix(coworkPrefix) {
-                let components = canonicalPath.dropFirst(coworkPrefix.count).split(separator: "/")
-                folder.ownsCowork = components.count > 1
-                    && components[1].lowercased() == organizationID
-                    && (accountID == nil || components[0].lowercased() == accountID)
-            }
-            folders[path] = folder
-            return folder
-        }
+        var folders = SessionFolders(
+            coworkPrefix: coworkPrefix,
+            defaultProjectPrefixes: defaultProjectPrefixes,
+            organizationID: organizationID,
+            accountID: accountID
+        )
         func owningSession(
             of file: JSONLScanning.DiscoveredFile, in folder: SessionFolder
         ) -> JSONLScanning.DiscoveredFile? {
@@ -384,10 +371,11 @@ actor ClaudeLogUsageScanner {
 
         let recentFiles = files.filter { $0.mtime >= since }
         // Read failures stay `nil` for this pass without persisting them.
-        var identities = await sessionOwnership.identities(of: recentFiles.compactMap { file in
-            let folder = folder(of: file)
+        let recentSessions = recentFiles.compactMap { file in
+            let folder = folders.folder(of: file)
             return folder.ownsCowork == nil ? owningSession(of: file, in: folder) : nil
-        })
+        }
+        var identities = await sessionOwnership.identities(of: recentSessions)
 
         // Files older than the window add no usage. Check them last, and only until one is owned: that
         // is all it takes to tell an idle account (empty series) from one with no logs (`nil`).
@@ -395,7 +383,7 @@ actor ClaudeLogUsageScanner {
             guard !Task.isCancelled else { return [] }
             if file.mtime < since, !ownedFiles.isEmpty { break }
             guard seenPaths.insert(file.path).inserted else { continue }
-            let folder = folder(of: file)
+            let folder = folders.folder(of: file)
             if let ownsCowork = folder.ownsCowork {
                 if ownsCowork { ownedFiles.append(file) }
                 continue
