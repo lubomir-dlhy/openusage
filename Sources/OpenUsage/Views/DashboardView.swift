@@ -84,7 +84,7 @@ struct DashboardView: View {
             // Drive the host panel's height on SwiftUI's clock. At the body root, OUTSIDE `modeBody`'s
             // `.animation(nil, value: layout.screenSlideID)`, so the height rides the active spring (the
             // slide's, during a switch) instead of being snapped.
-            .drivesPanelHeight(animatedHeight)
+            .drivesPanelHeight($animatedHeight)
             .overlay(alignment: .topLeading) {
                 if let reorderLift {
                     ReorderLiftPreview(lift: reorderLift)
@@ -144,21 +144,6 @@ struct DashboardView: View {
                     }
                 )
             )
-            // The controller already owns the exact show/hide moments. Reuse that signal here instead
-            // of asking AppKit window notifications to rediscover the same state a second time.
-            .onChange(of: transparency.popoverShown) { _, shown in
-                if shown {
-                    // Reopen: the SwiftUI tree survives a close, so re-seed the height for whatever
-                    // screen we're opening on. Un-animated, and ≈ the controller's opening guess, so
-                    // there's no visible jump. If not yet measured, the measurement onChange seeds it.
-                    if let target = heightCoordinator.target(for: layout.screen) {
-                        didEstablishHeight = true
-                        animatedHeight = target
-                    }
-                } else {
-                    resetTransientState()
-                }
-            }
             // A screen switch can tear the list down mid-drag, in which case the gesture's
             // `onEnded` never fires — clear the lift here or its overlay survives onto the new
             // screen.
@@ -259,7 +244,23 @@ struct DashboardView: View {
             // left-on egg spends no CPU; a fresh mount on reopen / in-place activation starts them at once.
             // Sourced from the controller's show/hide chokepoints (`popoverShown`), not occlusion — a
             // `.canJoinAllSpaces` panel is briefly occluded mid Space-switch while still on-screen.
-            .environment(\.popoverIsVisible, transparency.popoverShown)
+            .modifier(PopoverShownModifier(transparency: transparency, onChange: popoverShownDidChange))
+    }
+
+    /// The controller already owns the exact show/hide moments. Reuse that signal here instead of asking
+    /// AppKit window notifications to rediscover the same state a second time.
+    private func popoverShownDidChange(_ shown: Bool) {
+        if shown {
+            // Reopen: the SwiftUI tree survives a close, so re-seed the height for whatever
+            // screen we're opening on. Un-animated, and ≈ the controller's opening guess, so
+            // there's no visible jump. If not yet measured, the measurement onChange seeds it.
+            if let target = heightCoordinator.target(for: layout.screen) {
+                didEstablishHeight = true
+                animatedHeight = target
+            }
+        } else {
+            resetTransientState()
+        }
     }
 
     private func resetTransientState() {
@@ -388,15 +389,16 @@ struct DashboardView: View {
     /// content must replace the old screen atomically instead of exposing the pager's setup frame.
     static func screenTransitionIsActive(
         reduceAnimations: Bool,
-        panelShown: Bool = true,
+        panelShown: @autoclosure () -> Bool = true,
         screenSlideID: Int,
         animatedSlideID: Int,
         slideProgress: CGFloat
     ) -> Bool {
+        // `panelShown` comes last so a resting dashboard doesn't depend on it and re-render on open.
         !reduceAnimations
-            && panelShown
             && screenSlideID != 0
             && (screenSlideID != animatedSlideID || slideProgress < 1)
+            && panelShown()
     }
 
     /// One page at rest (the current screen); the two involved screens in left-to-right rank order
