@@ -13,7 +13,7 @@ import SwiftUI
 struct CustomizeView: View {
     @Environment(LayoutStore.self) private var layout
     let reorderSpaceName: String
-    @Binding var reorderLift: ReorderLift?
+    let reorder: ReorderState
 
     @State private var frameStore = ReorderFrameStore()
 
@@ -55,14 +55,14 @@ struct CustomizeView: View {
             CustomizeProviderDetailView(
                 providerID: id,
                 reorderSpaceName: reorderSpaceName,
-                reorderLift: $reorderLift,
+                reorder: reorder,
                 frameStore: frameStore
             )
             .transition(.move(edge: .trailing))
         } else {
             CustomizeProviderListView(
                 reorderSpaceName: reorderSpaceName,
-                reorderLift: $reorderLift,
+                reorder: reorder,
                 frameStore: frameStore
             )
             .transition(.move(edge: .leading))

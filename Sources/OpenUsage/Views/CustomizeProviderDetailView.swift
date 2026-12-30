@@ -19,7 +19,7 @@ struct CustomizeProviderDetailView: View {
     @Environment(AppContainer.self) private var container
     let providerID: String
     let reorderSpaceName: String
-    @Binding var reorderLift: ReorderLift?
+    let reorder: ReorderState
     let frameStore: ReorderFrameStore
 
     @State private var activeMetricID: String?
@@ -135,12 +135,12 @@ struct CustomizeProviderDetailView: View {
                     if let id = metricID(at: value.startLocation) {
                         activeMetricID = id
                         if let lift = makeLift(metricID: id, value: value) {
-                            reorderLift = lift
+                            reorder.lift = lift
                         }
                     }
                 }
                 guard let id = activeMetricID else { return }
-                reorderLift?.location = value.location
+                reorder.lift?.location = value.location
                 let divider = expandedDividerID(for: providerID)
                 let ordered = reorderTargetIDs(for: providerID)
                 guard let target = reorderTarget(
@@ -156,7 +156,7 @@ struct CustomizeProviderDetailView: View {
             }
             .onEnded { _ in
                 activeMetricID = nil
-                reorderLift = nil
+                reorder.lift = nil
             }
     }
 

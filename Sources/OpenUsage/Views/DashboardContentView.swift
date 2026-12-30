@@ -10,7 +10,7 @@ struct DashboardContentView: View {
     let horizontalPadding: CGFloat
     let bottomGap: CGFloat
 
-    @Binding var reorderLift: ReorderLift?
+    let reorder: ReorderState
     @Binding var scrollPosition: ScrollPosition
 
     @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
@@ -63,7 +63,7 @@ struct DashboardContentView: View {
                 density: density,
                 frameStore: frameStore,
                 reorderSpaceName: reorderSpaceName,
-                reorderLift: $reorderLift
+                reorder: reorder
             )
         }
     }

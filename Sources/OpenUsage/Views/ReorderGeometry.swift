@@ -45,8 +45,36 @@ struct ReorderLift {
     }
 }
 
-struct ReorderLiftPreview: View {
+/// Holds the active lift outside view state, so a pointer move re-renders only `ReorderLiftOverlay`
+/// instead of every row on the screen.
+@MainActor
+@Observable
+final class ReorderState {
+    var lift: ReorderLift?
+}
+
+struct ReorderLiftOverlay: View {
+    let state: ReorderState
+
+    var body: some View {
+        if let lift = state.lift {
+            ReorderLiftPreview(lift: lift)
+                .equatable()
+                .position(
+                    x: lift.location.x - lift.touchOffset.x + lift.sourceFrame.width / 2,
+                    y: lift.location.y - lift.touchOffset.y + lift.sourceFrame.height / 2
+                )
+                .animation(.none, value: lift.location)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+struct ReorderLiftPreview: View, @MainActor Equatable {
     let lift: ReorderLift
+
+    /// The payload is captured once when a drag starts; only the location changes after that.
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.lift.id == rhs.lift.id }
 
     // The previews are deliberately the same views the live screens render (shared row/card
     // builders); reading the density here lets the header→card spacing track the live sections too,
@@ -58,12 +86,6 @@ struct ReorderLiftPreview: View {
             .frame(width: lift.sourceFrame.width)
             .scaleEffect(1.025)
             .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 8)
-            .position(
-                x: lift.location.x - lift.touchOffset.x + lift.sourceFrame.width / 2,
-                y: lift.location.y - lift.touchOffset.y + lift.sourceFrame.height / 2
-            )
-            .animation(.none, value: lift.location)
-            .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -200,7 +222,7 @@ func reorderDragGesture(
     coordinateSpaceName: String,
     frameStore: ReorderFrameStore,
     active: Binding<String?>,
-    lift: Binding<ReorderLift?>,
+    state: ReorderState,
     makeLift: @escaping (DragGesture.Value) -> ReorderLift?,
     orderedIDs: @escaping () -> [String],
     reorder: @escaping (_ target: String) -> Bool
@@ -208,10 +230,10 @@ func reorderDragGesture(
     DragGesture(minimumDistance: 4, coordinateSpace: .named(coordinateSpaceName))
         .onChanged { value in
             active.wrappedValue = id
-            if lift.wrappedValue?.id != id, let newLift = makeLift(value) {
-                lift.wrappedValue = newLift
+            if state.lift?.id != id, let newLift = makeLift(value) {
+                state.lift = newLift
             }
-            lift.wrappedValue?.location = value.location
+            state.lift?.location = value.location
             guard let target = reorderTarget(
                 at: value.location,
                 in: frameStore.frames,
@@ -226,7 +248,7 @@ func reorderDragGesture(
         }
         .onEnded { _ in
             active.wrappedValue = nil
-            lift.wrappedValue = nil
+            state.lift = nil
         }
 }
 

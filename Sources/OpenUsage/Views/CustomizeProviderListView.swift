@@ -9,7 +9,7 @@ struct CustomizeProviderListView: View {
     @Environment(LayoutStore.self) private var layout
     @Environment(AppContainer.self) private var container
     let reorderSpaceName: String
-    @Binding var reorderLift: ReorderLift?
+    let reorder: ReorderState
     let frameStore: ReorderFrameStore
 
     @State private var activeProviderID: String?
@@ -65,7 +65,7 @@ struct CustomizeProviderListView: View {
             coordinateSpaceName: reorderSpaceName,
             frameStore: frameStore,
             active: $activeProviderID,
-            lift: $reorderLift,
+            state: reorder,
             makeLift: { makeProviderLift(for: row, value: $0) },
             // Hit-test only enabled providers (the set `reorderProvider` can actually move); disabled
             // rows keep their tail position and aren't reorder targets.

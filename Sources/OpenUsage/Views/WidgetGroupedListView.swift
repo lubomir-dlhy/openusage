@@ -17,7 +17,7 @@ struct WidgetGroupedListView: View {
     let density: DensitySetting
     let frameStore: ReorderFrameStore
     let reorderSpaceName: String
-    @Binding var reorderLift: ReorderLift?
+    let reorder: ReorderState
 
     @State var activeProviderID: String?
     /// Account-table rows unfold independently of the per-account cards' persisted carets.
@@ -346,7 +346,7 @@ struct WidgetGroupedListView: View {
             coordinateSpaceName: reorderSpaceName,
             frameStore: frameStore,
             active: $activeProviderID,
-            lift: $reorderLift,
+            state: reorder,
             makeLift: { makeProviderLift(for: group, value: $0) },
             orderedIDs: { layout.displayGroups.map(\.provider.id) },
             reorder: { layout.reorderProvider(dragged: group.provider.id, target: $0) }
@@ -359,7 +359,7 @@ struct WidgetGroupedListView: View {
             coordinateSpaceName: reorderSpaceName,
             frameStore: frameStore,
             active: $activeMetricID,
-            lift: $reorderLift,
+            state: reorder,
             makeLift: { makeMetricLift(for: descriptor, value: $0) },
             orderedIDs: { metricTargetIDs(for: providerID) },
             reorder: { target in
