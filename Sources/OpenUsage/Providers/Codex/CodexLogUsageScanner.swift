@@ -130,6 +130,9 @@ actor CodexLogUsageScanner {
             cacheIdentity: identity,
             tailParser: Self.tailParser
         ), !Task.isCancelled else { return nil }
+        if let fallbackModel, pricing.fallbackRates(model: fallbackModel, providerID: "codex") == nil {
+            AppLog.warn(LogTag.plugin("codex"), "Selected fallback pricing is unavailable; unpriced usage remains excluded.")
+        }
         return memo.scan(
             files: scanned,
             inputs: LogUsageScanInputs(since: since, pricing: pricing, fallbackModel: fallbackModel),

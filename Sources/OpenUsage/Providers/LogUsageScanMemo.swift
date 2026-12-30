@@ -27,6 +27,10 @@ struct LogUsageScanMemo<Item: Equatable & Sendable> {
     /// Past this many touched days a full pass is about as cheap.
     private static var maximumPartialDays: Int { 7 }
 
+    /// Above this many rows a full pass goes through a few days at a time, because macOS keeps counting
+    /// the freed memory of one large pass as used by the app.
+    var rowsPerFullPass = 10_000
+
     private var last: (inputs: LogUsageScanInputs, files: [JSONLScannedFile<Item>], scan: LogUsageScan)?
 
     /// `total` deduplicates and prices rows given in file order. Rows may only replace or drop each
@@ -45,9 +49,65 @@ struct LogUsageScanMemo<Item: Equatable & Sendable> {
                 timestamp: timestamp, duplicateID: duplicateID, total: total
             )
         }
-        let result = scan ?? total(files.flatMap(\.items))
+        let result = scan ?? Self.totalEverything(
+            files, inputs: inputs, inBatches: files.reduce(0) { $0 + $1.items.count } > rowsPerFullPass,
+            duplicateID: duplicateID, timestamp: timestamp, total: total
+        )
         last = (inputs, files, result)
         return result
+    }
+
+    private static func totalEverything(
+        _ files: [JSONLScannedFile<Item>], inputs: LogUsageScanInputs, inBatches: Bool,
+        duplicateID: (Item) -> String?, timestamp: (Item) -> Date, total: ([Item]) -> LogUsageScan
+    ) -> LogUsageScan {
+        guard inBatches else { return total(files.flatMap(\.items)) }
+        let calendar = inputs.calendar
+        // Batches start 0, 5, ... 30 days into the window; the first and last also take rows outside it.
+        let days = (0...30).map { offset in
+            calendar.date(byAdding: .day, value: offset, to: inputs.since).map(calendar.startOfDay(for:)) ?? inputs.since
+        }
+        let starts = stride(from: 5, through: 30, by: 5).map { days[$0] }
+        // Copies in different batches still decide which row wins, so every batch gets all of them.
+        let everyBatch: UInt8 = .max
+        var batches: [UInt8] = []
+        var batchOfID: [String: UInt8] = [:]
+        for file in files {
+            for index in file.items.indices {
+                let date = timestamp(file.items[index])
+                let batch = UInt8(starts.lastIndex { $0 <= date }.map { $0 + 1 } ?? 0)
+                batches.append(batch)
+                guard let id = duplicateID(file.items[index]) else { continue }
+                if batchOfID[id, default: batch] != batch { batchOfID[id] = everyBatch } else { batchOfID[id] = batch }
+            }
+        }
+        if batchOfID.values.contains(everyBatch) {
+            var row = 0
+            for file in files {
+                for index in file.items.indices {
+                    if let id = duplicateID(file.items[index]), batchOfID[id] == everyBatch { batches[row] = everyBatch }
+                    row += 1
+                }
+            }
+        }
+        batchOfID = [:]
+
+        func rows(in batch: Int) -> [Item] {
+            var rows: [Item] = []
+            var row = 0
+            for file in files {
+                for index in file.items.indices {
+                    if batches[row] == batch || batches[row] == everyBatch { rows.append(file.items[index]) }
+                    row += 1
+                }
+            }
+            return rows
+        }
+        // The last batch goes first: whatever it says about earlier days is replaced.
+        return (0..<starts.count).reduce(total(rows(in: starts.count))) { scan, batch in
+            let keys = days[(batch * 5)..<(batch * 5 + 5)].map { DailyUsageAccumulator.dayKey(from: $0, calendar: calendar) }
+            return scan.replacing(days: Set(keys), from: total(rows(in: batch)))
+        }
     }
 
     /// Rows added or removed since the last scan; `nil` when the files were reordered.

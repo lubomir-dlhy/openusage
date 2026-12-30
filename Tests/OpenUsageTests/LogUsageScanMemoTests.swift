@@ -67,6 +67,7 @@ final class LogUsageScanMemoTests: XCTestCase {
             JSONLScannedFile(path: "f\(index * 10)", revision: UUID(), items: (0..<20).map { _ in makeItem(&random) })
         }
         var memo = LogUsageScanMemo<Item>()
+        var largestBatch = 0
         var partialPasses = 0
         for step in 0..<steps {
             for _ in 0..<random.below(3) where !files.isEmpty {
@@ -99,7 +100,18 @@ final class LogUsageScanMemoTests: XCTestCase {
                 return total(rows)
             }
             XCTAssertEqual(Snapshot(actual), Snapshot(total(allRows)), "\(name) seed \(seeded.state) step \(step)")
+
+            var batched = LogUsageScanMemo<Item>()
+            batched.rowsPerFullPass = 0
+            let sum = batched.scan(
+                files: files, inputs: inputs, timestamp: timestamp, duplicateID: duplicateID
+            ) { rows in
+                largestBatch = max(largestBatch, rows.count)
+                return total(rows)
+            }
+            XCTAssertEqual(Snapshot(sum), Snapshot(total(allRows)), "\(name) batches seed \(seeded.state) step \(step)")
         }
+        XCTAssertLessThan(largestBatch, 240, "\(name) never split the full pass")
         XCTAssertGreaterThan(partialPasses, steps / 10, "\(name) never took the partial path")
     }
 
@@ -130,6 +142,27 @@ final class LogUsageScanMemoTests: XCTestCase {
         let scan = probe.scan([older, file("b", [entry(day: 0, id: "m", output: 50)])])
         XCTAssertEqual(probe.totaledRows, [2, 2])
         XCTAssertEqual(scan.series.daily.map(\.totalTokens), [50, 100])
+    }
+
+    func testLargeFullPassHandlesFiveDaysAtATimeAndKeepsCopiesTogether() {
+        let since = JSONLScanning.sinceDate(daysBack: 30, now: Date())
+        let inputs = LogUsageScanInputs(since: since, pricing: Self.pricing)
+        let probe = Probe(rowsPerFullPass: 10)
+        let files = (0...30).map { file("\($0)", [entry(day: $0)]) }
+        XCTAssertEqual(probe.scan(files, inputs: inputs).series.daily.map(\.totalTokens), Array(repeating: 100, count: 31))
+        XCTAssertEqual(probe.totaledRows, [1, 5, 5, 5, 5, 5, 5])
+
+        // The larger copy, ten days later, replaces the older row.
+        let copies = [file("old", [entry(day: 12, id: "m", output: 10)]), file("new", [entry(day: 2, id: "m", output: 50)])]
+        let scan = Probe(rowsPerFullPass: 10).scan(files + copies, inputs: inputs)
+        XCTAssertEqual(scan.series.daily[2].totalTokens, 150)
+        XCTAssertEqual(scan.series.daily[12].totalTokens, 100)
+    }
+
+    func testRowsDatedInTheFutureStillCountInALargePass() {
+        let inputs = LogUsageScanInputs(since: JSONLScanning.sinceDate(daysBack: 30, now: Date()), pricing: Self.pricing)
+        let scan = Probe(rowsPerFullPass: 1).scan([file("a", [entry(day: 1), entry(day: -4000)])], inputs: inputs)
+        XCTAssertEqual(scan.series.daily.map(\.totalTokens), [100, 100])
     }
 
     func testAnyChangedInputTotalsEverythingAgain() {
@@ -221,6 +254,8 @@ final class LogUsageScanMemoTests: XCTestCase {
     private final class Probe {
         private var memo = LogUsageScanMemo<ClaudeLogUsageScanner.Entry>()
         private(set) var totaledRows: [Int] = []
+
+        init(rowsPerFullPass: Int = 10_000) { memo.rowsPerFullPass = rowsPerFullPass }
 
         func scan(
             _ files: [JSONLScannedFile<ClaudeLogUsageScanner.Entry>],
