@@ -16,7 +16,8 @@ import Foundation
 actor PiUsageScanner {
     /// How a card prices a pi request that carries no cost of its own. Providers with their own
     /// request rules (Codex's long-context and priority tiers) supply their estimator; the rest use
-    /// the shared pricing engine.
+    /// the shared pricing engine. It must depend only on its arguments and the scan's `pricing`,
+    /// because finished totals are reused while those are unchanged.
     typealias CostEstimator = @Sendable (String, TokenBreakdown, Date) -> Double?
 
     static let shared = PiUsageScanner()
@@ -24,6 +25,8 @@ actor PiUsageScanner {
     private let environment: EnvironmentReading
     private let homeDirectory: @Sendable () -> URL
     private let scanner: IncrementalJSONLScanner<Entry>
+    /// One per card, because every card shares this scanner.
+    private var memos: [String: LogUsageScanMemo<Entry>] = [:]
 
     private static let sharedScanner = IncrementalJSONLScanner<Entry>(
         logTag: LogTag.plugin("pi"),
@@ -76,15 +79,23 @@ actor PiUsageScanner {
             return nil
         }
 
-        guard let entries = await scanner.items(
+        guard let scanned = await scanner.scannedFiles(
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
             tailParser: .stateless(Self.parseFile)
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(
-            entries: Self.dedup(entries), cardID: cardID, since: since, pricing: pricing,
-            estimateCost: estimateCost
+        return memos[cardID, default: LogUsageScanMemo()].scan(
+            files: scanned,
+            inputs: LogUsageScanInputs(since: since, pricing: pricing, hasCustomEstimator: estimateCost != nil),
+            timestamp: { $0.timestamp },
+            duplicateID: { $0.id },
+            total: {
+                Self.aggregate(
+                    entries: Self.dedup($0), cardID: cardID, since: since, pricing: pricing,
+                    estimateCost: estimateCost
+                )
+            }
         )
     }
 

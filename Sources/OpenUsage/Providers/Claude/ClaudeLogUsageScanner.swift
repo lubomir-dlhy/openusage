@@ -17,8 +17,8 @@ import Foundation
 /// - Cost mode "auto": a line's `costUSD` when present, else tokens priced through `ModelPricing`.
 ///
 /// An actor so the whole scan runs off the main actor. Parsed files are cached by path + size + mtime
-/// in memory and Application Support: refreshes and relaunches parse only changed files, then re-run
-/// the cheap dedup + day aggregation over cached entries before local model-rate estimates.
+/// in memory and Application Support: refreshes and relaunches parse only changed files, and
+/// `LogUsageScanMemo` re-runs dedup, pricing, and day aggregation only for the days those files touch.
 actor ClaudeLogUsageScanner {
     private let environment: EnvironmentReading
     private let homeDirectory: @Sendable () -> URL
@@ -50,6 +50,8 @@ actor ClaudeLogUsageScanner {
     private var sessionOwnership: [String: (
         size: Int, mtime: Date, identity: ClaudeSessionIdentity
     )] = [:]
+
+    private var memo = LogUsageScanMemo<Entry>()
 
     private let readOwnershipData: @Sendable (URL) throws -> Data
 
@@ -154,14 +156,20 @@ actor ClaudeLogUsageScanner {
             return nil
         }
 
-        // Entries come back concatenated in path-sorted file order, so dedup's keep-first is deterministic.
-        guard let entries = await scanner.items(
+        // Files come back path-sorted, so dedup's keep-first is deterministic.
+        guard let scanned = await scanner.scannedFiles(
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
             tailParser: Self.tailParser
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(entries: Self.dedup(entries), since: since, pricing: pricing)
+        return memo.scan(
+            files: scanned,
+            inputs: LogUsageScanInputs(since: since, pricing: pricing),
+            timestamp: { $0.timestamp },
+            duplicateID: { $0.messageID },
+            total: { Self.aggregate(entries: Self.dedup($0), since: since, pricing: pricing) }
+        )
     }
 
     /// Stable source configuration identity rather than the discovered root list: Cowork adds session
@@ -646,6 +654,7 @@ actor ClaudeLogUsageScanner {
     /// `(message.id, requestId)`; a second index on `message.id` alone catches sidechain logs that
     /// replay a parent message under a new request id. On a collision the existing entry is replaced
     /// only when the candidate wins `shouldReplace`. Entries without a message id are always kept.
+    /// Entries only ever compete within one message id; `LogUsageScanMemo` relies on that.
     static func dedup(_ entries: [Entry]) -> [Entry] {
         var deduped: [Entry] = []
         var exactIndex: [ExactKey: Int] = [:]
