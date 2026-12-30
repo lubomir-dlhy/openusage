@@ -14,6 +14,7 @@ struct DashboardContentView: View {
     @Binding var scrollPosition: ScrollPosition
 
     @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
+    @State private var frameStore = ReorderFrameStore()
     @AppStorage(TotalSpendSetting.key) private var showTotalSpend = true
 
     var body: some View {
@@ -59,6 +60,8 @@ struct DashboardContentView: View {
             }
         } else {
             WidgetGroupedListView(
+                density: density,
+                frameStore: frameStore,
                 reorderSpaceName: reorderSpaceName,
                 reorderLift: $reorderLift
             )

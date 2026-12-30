@@ -14,10 +14,11 @@ struct WidgetGroupedListView: View {
     @Environment(LayoutStore.self) var layout
     @Environment(WidgetDataStore.self) var dataStore
     @Environment(\.colorScheme) private var colorScheme
+    let density: DensitySetting
+    let frameStore: ReorderFrameStore
     let reorderSpaceName: String
     @Binding var reorderLift: ReorderLift?
 
-    @State private var frameStore = ReorderFrameStore()
     @State var activeProviderID: String?
     /// Account-table rows unfold independently of the per-account cards' persisted carets.
     @State var expandedAccountRows: Set<String> = []
@@ -25,8 +26,6 @@ struct WidgetGroupedListView: View {
     /// The card the "Rename…" alert is currently editing; `nil` when the alert is closed.
     @State private var renameCardID: String?
     @State private var renameDraft = ""
-    @AppStorage(DensitySetting.key) var density = DensitySetting.regular
-
 
     var body: some View {
         // Provider-section spacing is noticeably wider than the in-card row rhythm (so groups
@@ -35,7 +34,7 @@ struct WidgetGroupedListView: View {
             ForEach(dashboardSections) { item in
                 switch item {
                 case .provider(let group):
-                    section(group)
+                    ProviderSection(list: self, group: group, isExpanded: layout.isProviderExpanded(group.provider.id))
                 case .accounts(let family, let groups):
                     accountsSection(family: family, groups: groups)
                 }
@@ -65,10 +64,10 @@ struct WidgetGroupedListView: View {
         )
     }
 
-    private func section(_ group: ProviderGroup) -> some View {
+    fileprivate func section(_ group: ProviderGroup, isExpanded: Bool) -> some View {
         VStack(alignment: .leading, spacing: density.headerToCardSpacing) {
             header(group)
-            container(group)
+            container(group, isExpanded: isExpanded)
         }
         .opacity(activeProviderID == group.provider.id ? 0 : 1)
         .reorderFrame(id: group.provider.id, in: .named(reorderSpaceName))
@@ -173,12 +172,11 @@ struct WidgetGroupedListView: View {
         }
     }
 
-    private func container(_ group: ProviderGroup) -> some View {
+    private func container(_ group: ProviderGroup, isExpanded: Bool) -> some View {
         // Resolve each row's descriptor + data exactly once per render, then reuse it for both the
         // neighbor-aware condensing rule and the row itself — `dataStore.data(for:)` used to be
         // recomputed several times per row (twice per adjacent pair plus once in `row`).
         let providerID = group.provider.id
-        let isExpanded = layout.isProviderExpanded(providerID)
         let hideEmpty = density == .compact
         var alwaysRows = resolvedRows(group.alwaysShownWidgets, hideEmpty: hideEmpty)
         var expandedRows = resolvedRows(group.expandedWidgets, hideEmpty: hideEmpty)
@@ -434,4 +432,14 @@ struct WidgetGroupedListView: View {
             frames: frameStore.frames
         )
     }
+}
+
+/// A view of its own, so a change to one card leaves the others alone. It holds the whole list: SwiftUI
+/// compares every property in it and re-renders the card if any differs, so no input can be forgotten.
+private struct ProviderSection: View {
+    let list: WidgetGroupedListView
+    let group: ProviderGroup
+    let isExpanded: Bool
+
+    var body: some View { list.section(group, isExpanded: isExpanded) }
 }
