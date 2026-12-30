@@ -37,6 +37,17 @@ struct ShellEnvironmentSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+extension ShellEnvironmentSnapshot {
+    /// The facts in a finished shell run, or `nil` when it failed (see `current`).
+    init?(environment: [String: String], capturedAt: Date = Date()) {
+        guard !environment.isEmpty else { return nil }
+        self.init(
+            values: environment.filter { Self.capturedKeys.contains($0.key) && !$0.value.isEmpty },
+            capturedAt: capturedAt
+        )
+    }
+}
+
 /// UserDefaults persistence for the snapshot (`openusage.shellEnvSnapshot.v3`). A class so the
 /// post-launch refresh task can carry it across actors; UserDefaults itself is thread-safe.
 final class ShellEnvironmentSnapshotStore: @unchecked Sendable {
@@ -76,14 +87,12 @@ final class ShellEnvironmentSnapshotStore: @unchecked Sendable {
     }
 
     /// Wait (off-main, bounded by the capture's own subprocess timeout) for the login-shell capture
-    /// kicked off by `prewarm()`, then persist a fresh snapshot of its facts. A failed capture
-    /// persists nothing — the previous snapshot's facts stay in place. Callers retain the task and
-    /// cancel it on teardown.
+    /// kicked off by `prewarm()`, then persist a fresh snapshot of its facts, even when it finished too
+    /// late for this session. A failed capture persists nothing — the previous snapshot's facts stay in
+    /// place. Callers retain the task and cancel it on teardown.
     func startRefreshTask(shellEnvironment: LoginShellEnvironment = .shared) -> Task<Void, Never> {
         Task.detached(priority: .utility) { [self] in
-            guard shellEnvironment.ensureCaptured(),
-                  let snapshot = ShellEnvironmentSnapshot.current(shellEnvironment: shellEnvironment)
-            else {
+            guard let snapshot = ShellEnvironmentSnapshot(environment: await shellEnvironment.finishedEnvironment()) else {
                 AppLog.warn(.config, "login-shell capture failed; keeping the previous shell-environment snapshot")
                 return
             }

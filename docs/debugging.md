@@ -67,6 +67,9 @@ account reconciliation stays on the main actor. Adapted from Runway (mstallone/r
 - `account identity read skipped for claude, codex: login shell cold and no shell-environment
   snapshot exists yet` — a first launch raced a slow login shell, so the named families were left
   unread this launch; every later launch has a persisted snapshot to fall back on.
+- `login shell is slow; continuing without its settings after 5s` — your shell profile takes longer than
+  the app waits. The shell gets up to a minute to finish in the background. API keys it exports then work
+  from the next refresh. Folder settings are saved and apply from the next launch, which no longer waits.
 
 ## Tips
 
