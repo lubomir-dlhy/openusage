@@ -44,7 +44,7 @@ final class LoginShellEnvironment: @unchecked Sendable {
     private var missedDeadline = false
 
     init(runner: ProcessRunning? = nil, stopper: ProcessStopper = ProcessStopper(), readerTimeout: TimeInterval = 5) {
-        self.runner = runner ?? SystemProcessRunner(stopper: stopper)
+        self.runner = runner ?? LoginShellRunner(stopper: stopper)
         self.stopper = stopper
         self.readerTimeout = readerTimeout
     }

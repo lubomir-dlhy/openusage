@@ -118,7 +118,7 @@ final class SlowLoginShellTests: XCTestCase {
         let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: pidFile) }
         let run = Task.detached {
-            try SystemProcessRunner(stopper: stopper).run(
+            try LoginShellRunner(stopper: stopper).run(
                 executable: "/bin/sh",
                 // Interactive shells ignore SIGTERM too.
                 arguments: ["-c", "trap '' TERM; sleep 60 & echo $! > '\(pidFile.path)'; wait; sleep 60"],
@@ -136,13 +136,15 @@ final class SlowLoginShellTests: XCTestCase {
 
         let result = try await run.value
         XCTAssertFalse(result.succeeded)
-        XCTAssertEqual(kill(try XCTUnwrap(child), 0), -1, "The profile's own child must not be left behind")
+        let pid = try XCTUnwrap(child)
+        for _ in 0..<200 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) } // launchd reaps it.
+        XCTAssertEqual(kill(pid, 0), -1, "The profile's own child must not be left behind")
     }
 
     func testStoppingBeforeTheLaunchStillKillsTheShell() throws {
         let stopper = ProcessStopper()
         stopper.stop()
-        let result = try SystemProcessRunner(stopper: stopper).run(
+        let result = try LoginShellRunner(stopper: stopper).run(
             executable: "/bin/sleep", arguments: ["60"], environment: [:], timeout: 30
         )
         XCTAssertFalse(result.succeeded)

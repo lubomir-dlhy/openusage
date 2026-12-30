@@ -71,6 +71,11 @@ public struct UsageReader {
         self.makeProviders = makeProviders
     }
 
+    /// Kills the login shell if a read is still waiting for it, for a caller that is about to exit.
+    public nonisolated static func stopLoginShell() {
+        LoginShellEnvironment.shared.stopCapture()
+    }
+
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
         guard let assemble else {
             return try await read(
