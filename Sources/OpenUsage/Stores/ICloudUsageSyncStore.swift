@@ -51,8 +51,39 @@ enum ICloudUsageSyncError: Error, LocalizedError {
 actor ICloudUsageHistoryFileStore: UsageHistoryFileStoring {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private let container: @Sendable () -> URL?
+    private let read: @Sendable (URL) throws -> Data
+    private var cache: [String: (stamp: FileStamp, document: UsageHistoryDocument)] = [:]
 
-    init() {
+    private struct FileStamp: Equatable {
+        private static let keys: Set<URLResourceKey> = [
+            .contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey,
+        ]
+        var modified: Date
+        var size: Int
+
+        /// Nil when iCloud holds a newer version than this disk; only a coordinated read fetches it.
+        init?(_ url: URL) {
+            var url = url
+            url.removeAllCachedResourceValues()
+            guard let values = try? url.resourceValues(forKeys: Self.keys),
+                  let modified = values.contentModificationDate,
+                  let size = values.fileSize,
+                  values.ubiquitousItemDownloadingStatus ?? .current == .current
+            else { return nil }
+            self.modified = modified
+            self.size = size
+        }
+    }
+
+    init(
+        container: @escaping @Sendable () -> URL? = {
+            FileManager.default.url(forUbiquityContainerIdentifier: nil)
+        },
+        read: @escaping @Sendable (URL) throws -> Data = ICloudUsageHistoryFileStore.coordinatedRead
+    ) {
+        self.container = container
+        self.read = read
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -76,12 +107,23 @@ actor ICloudUsageHistoryFileStore: UsageHistoryFileStoring {
 
         var documents: [UsageHistoryDocument] = []
         var errors: [String] = []
+        let previous = cache
+        cache = [:]
         for url in urls {
+            let name = url.lastPathComponent
+            // Stamped before the read, so a file replaced meanwhile is read again next time.
+            let stamp = FileStamp(url)
+            if let stamp, let known = previous[name], known.stamp == stamp {
+                documents.append(known.document)
+                cache[name] = known
+                continue
+            }
             do {
-                let data = try coordinatedRead(url)
+                let data = try read(url)
                 let document = try decoder.decode(UsageHistoryDocument.self, from: data)
                 try document.validate()
                 documents.append(document)
+                if let stamp { cache[name] = (stamp, document) }
             } catch {
                 errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 AppLog.warn(.config, "iCloud history ignored \(url.lastPathComponent): \(error.localizedDescription)")
@@ -113,7 +155,7 @@ actor ICloudUsageHistoryFileStore: UsageHistoryFileStoring {
     }
 
     private func historyDirectory(create: Bool) throws -> URL {
-        guard let container = FileManager.default.url(forUbiquityContainerIdentifier: nil) else {
+        guard let container = container() else {
             throw ICloudUsageSyncError.unavailable
         }
         let directory = container
@@ -126,7 +168,7 @@ actor ICloudUsageHistoryFileStore: UsageHistoryFileStoring {
         return directory
     }
 
-    private func coordinatedRead(_ url: URL) throws -> Data {
+    static func coordinatedRead(_ url: URL) throws -> Data {
         var coordinationError: NSError?
         var result: Result<Data, Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
@@ -160,10 +202,13 @@ final class ICloudUsageSyncStore {
     private let dataStore: WidgetDataStore
     private let writeDebounce: Duration
     private let observesMetadataChanges: Bool
+    private let now: () -> Date
     private var writeTask: Task<Void, Never>?
     private var metadataQuery: NSMetadataQuery?
     private var notificationTokens: [NSObjectProtocol] = []
     private var syncActivityCount = 0
+    /// This Mac's file as last read back; nil whenever its state in iCloud is unknown.
+    private var publishedDocument: UsageHistoryDocument?
 
     let deviceID: String
     let deviceName: String
@@ -186,13 +231,15 @@ final class ICloudUsageSyncStore {
         fileStore: any UsageHistoryFileStoring = ICloudUsageHistoryFileStore(),
         deviceIDStore: any ICloudDeviceIDStoring = KeychainICloudDeviceIDStore(),
         writeDebounce: Duration = .seconds(3),
-        observesMetadataChanges: Bool = true
+        observesMetadataChanges: Bool = true,
+        now: @escaping () -> Date = Date.init
     ) {
         self.dataStore = dataStore
         self.defaults = defaults
         self.fileStore = fileStore
         self.writeDebounce = writeDebounce
         self.observesMetadataChanges = observesMetadataChanges
+        self.now = now
         let identity = Self.resolveDeviceID(defaults: defaults, store: deviceIDStore)
         self.deviceID = identity.id
         self.identityError = identity.error
@@ -233,6 +280,7 @@ final class ICloudUsageSyncStore {
             stopObserving()
             dataStore.clearPeerHistoryDocuments()
             documents = []
+            publishedDocument = nil
             invalidFileMessages = []
             do {
                 try await fileStore.delete(deviceID: deviceID)
@@ -243,13 +291,19 @@ final class ICloudUsageSyncStore {
         }
     }
 
-    private func writeNow() async {
+    func writeNow() async {
         guard enabled else { return }
         await withSyncActivity {
             let document = dataStore.localHistoryDocument(
                 deviceID: deviceID,
-                deviceName: deviceName
+                deviceName: deviceName,
+                updatedAt: now()
             )
+            // Still reload: that is what notices iCloud becoming unavailable or available again.
+            if let publishedDocument, !document.needsWrite(replacing: publishedDocument) {
+                await reload()
+                return
+            }
             do {
                 try await fileStore.write(document)
                 // Disabling can run while the coordinated write is in flight. If it did, remove the
@@ -266,7 +320,7 @@ final class ICloudUsageSyncStore {
         }
     }
 
-    private func reload() async {
+    func reload() async {
         guard enabled else { return }
         await withSyncActivity {
             do {
@@ -274,6 +328,7 @@ final class ICloudUsageSyncStore {
                 // A read that began while enabled must not restore peer state after sync was disabled.
                 guard enabled else { return }
                 documents = UsageHistoryDocument.newestByDevice(result.documents)
+                publishedDocument = documents.first { $0.deviceID == deviceID }
                 invalidFileMessages = result.invalidFileMessages
                 dataStore.setPeerHistoryDocuments(result.documents, ownDeviceID: deviceID)
                 operationError = result.invalidFileMessages.isEmpty
@@ -295,6 +350,7 @@ final class ICloudUsageSyncStore {
 
     private func report(_ error: Error, context: String) {
         operationError = error.localizedDescription
+        publishedDocument = nil
         AppLog.warn(.config, "iCloud history \(context) failed: \(error.localizedDescription)")
     }
 

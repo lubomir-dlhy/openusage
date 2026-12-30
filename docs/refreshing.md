@@ -9,7 +9,7 @@
 - While a provider is fetching, a small spinner appears next to its name (and one shows in the footer beside the countdown), so you can tell a refresh is in flight rather than wondering if the numbers are stale.
 - With [iCloud Sync](icloud-sync.md) on, a refresh batch writes one machine-history file after the whole
   batch finishes. Manual provider refreshes write after that provider finishes, and adjacent changes are
-  debounced into one write.
+  debounced into one write. A file whose usage did not change is rewritten only about once an hour.
 
 ## Caching
 
