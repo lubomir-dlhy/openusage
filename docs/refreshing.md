@@ -45,6 +45,9 @@ its first scan and then at most once an hour, because saving after every refresh
 of each growing file. Quitting in between loses nothing: the next launch reads the lines added since the
 last save. The one-shot CLI drains pending writes before it exits.
 
+Claude cards also share the answer to which account each session belongs to, so a session file is
+searched for its owner once per change, not once per card. That answer is kept in memory only.
+
 The append-only scanner is adapted from Runway (mstallone/runway, MIT). The Codex line scan checks
 event markers in one pass, also adapted from Runway #45.
 
