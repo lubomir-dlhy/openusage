@@ -383,6 +383,27 @@ final class CursorUsageHistoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fileURL), originalFile)
     }
 
+    func testUnchangedDaysAreNotWrittenAgain() async throws {
+        let (store, directory) = makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let empty = historyHTTP { _ in try CursorHistoryTestData.page(total: 0, events: []) }
+        func refreshAndGetInode(at now: Date) async throws -> NSNumber? {
+            _ = await makeFetcher(http: empty, store: store).refresh(accessToken: token, userID: userID, now: now)
+            let name = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+            let path = directory.appendingPathComponent(name).path
+            return try FileManager.default.attributesOfItem(atPath: path)[.systemFileNumber] as? NSNumber
+        }
+
+        let first = try await refreshAndGetInode(at: now)
+        let unchanged = try await refreshAndGetInode(at: now.addingTimeInterval(1))
+        let nextDay = try await refreshAndGetInode(at: now.addingTimeInterval(86_400))
+
+        XCTAssertEqual(first, unchanged)
+        XCTAssertNotEqual(unchanged, nextDay)
+        let days = store.load(userID: userID, timeZone: Calendar.current.timeZone.identifier)
+        XCTAssertNotNil(days[DailyUsageAccumulator.dayKey(from: now.addingTimeInterval(86_400))])
+    }
+
     private func makeStore() -> (CursorUsageHistoryStore, URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cursor-usage-history-tests-\(UUID().uuidString)", isDirectory: true)

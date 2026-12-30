@@ -397,7 +397,7 @@ enum CursorUsageMapper {
         let modelUsage = ModelUsageSeries(daily: modelsByDay.keys.sorted(by: >).map { day in
             DailyModelUsageEntry(
                 date: day,
-                models: modelsByDay[day, default: [:]].map { model, accumulator in
+                models: modelsByDay[day, default: [:]].sorted { $0.key < $1.key }.map { model, accumulator in
                     accumulator.entry(model: model)
                 }
             )
@@ -435,7 +435,7 @@ enum CursorUsageMapper {
         func entry(model: String) -> ModelUsageEntry {
             // A single variant with the family's own name is not a breakdown — leave `variants` nil so
             // the hover tooltip falls back to plain figures.
-            let list = variants.map { ModelUsageVariant(model: $0.key, totalTokens: $0.value.tokens, costUSD: $0.value.costUSD) }
+            let list = variants.sorted { $0.key < $1.key }.map { ModelUsageVariant(model: $0.key, totalTokens: $0.value.tokens, costUSD: $0.value.costUSD) }
             let isTrivial = list.count == 1 && list[0].model == model
             return ModelUsageEntry(model: model, totalTokens: tokens, costUSD: costUSD,
                                    variants: isTrivial ? nil : list)

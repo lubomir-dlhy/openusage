@@ -15,6 +15,12 @@
 
 Snapshots are cached on disk and load instantly at launch, so you see your last-known values immediately instead of placeholders — even before the first fetch finishes.
 
+Daily spend history is by far the largest part of a snapshot and rarely changes, so it is kept apart from
+the rest, one file per card, under `~/Library/Application Support/OpenUsage/snapshot-history/`. A file is
+written only when that card's history changed, so a quiet refresh saves just the current limits and times.
+If a file is missing or damaged, only that card's history is gone until its next refresh; its limits still
+show at launch, and the CLI still treats the entry as fresh. Replaced files are removed after a few minutes.
+
 Claude and Codex cache entries also remember which account produced them. If you swap the account
 signed in at the provider's default home between launches, the previous account's cached values are
 discarded at the next launch (the card starts empty and fills on its first fetch) instead of briefly

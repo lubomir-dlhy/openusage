@@ -49,9 +49,9 @@ struct CursorSpendHistoryFetcher: Sendable {
             )
         }
         let timeZone = calendar.timeZone.identifier
-        var cached = store.load(userID: userID, timeZone: timeZone)
+        let stored = store.load(userID: userID, timeZone: timeZone)
         let windowKeys = Set(window.map(\.key))
-        cached = cached.filter { windowKeys.contains($0.key) }
+        var cached = stored.filter { windowKeys.contains($0.key) }
         let daysToFetch = window.enumerated().compactMap { index, day in
             index < 2 || cached[day.key] == nil || cached[day.key]?.isComplete == false ? day : nil
         }
@@ -147,7 +147,7 @@ struct CursorSpendHistoryFetcher: Sendable {
             AppLog.warn(LogTag.plugin("cursor"), "usage events: deadline hit with \(missingCount) of \(window.count) days still missing")
         }
 
-        if successfulDays > 0 {
+        if successfulDays > 0, cached != stored {
             store.save(cached, userID: userID, timeZone: timeZone)
         }
         guard window.allSatisfy({ cached[$0.key] != nil }) else { return nil }
