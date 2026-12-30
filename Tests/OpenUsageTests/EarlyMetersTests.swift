@@ -321,6 +321,41 @@ final class EarlyMetersProviderTests: XCTestCase {
         ), http, label: "Session", after: [ZAIUsageClient.quotaURL], of: 2)
     }
 
+    func testCopilotSeatWithOrganizations() async {
+        let usage = URL(string: CopilotUsageClient.usageURL)!
+        let http = client([
+            (usage, #"{"copilot_plan":"business","token_based_billing":true,"quota_snapshots":{"premium_interactions":{"entitlement":0,"credits_used":42}}}"#),
+            (URL(string: CopilotOrgBillingClient.userOrgsURL)!, #"[{"login":"acme"}]"#),
+            (CopilotOrgBillingClient.usageSummaryURL(org: "acme")!, #"{"usageItems":[{"product":"Copilot","sku":"copilot_ai_unit","unitType":"ai-units","grossQuantity":7}]}"#)
+        ])
+        await verify(CopilotProvider(
+            authStore: CopilotAuthStore(
+                files: FakeFiles([CopilotAuthStore.editorAppsPath: #"{"github.com":{"oauth_token":"token"}}"#]),
+                keychain: FakeKeychain()
+            ),
+            usageClient: CopilotUsageClient(http: http), orgBillingClient: CopilotOrgBillingClient(http: http),
+            defaults: makeDefaults(), now: { Self.now }
+        ), http, label: "Credits", after: [usage], of: 3)
+    }
+
+    func testAntigravityCloud() async {
+        let hosts = AntigravityUsageClient.quotaSummaryURLs.map { URL(string: $0 + AntigravityUsageClient.quotaSummaryPath)! }
+        let http = client([(hosts[0], AntigravityPortFixture.summary)])
+        let login = Data(#"{"token":{"access_token":"token","expiry":"2099-01-01T00:00:00Z"}}"#.utf8).base64EncodedString()
+        await verify(AntigravityPortFixture.provider(
+            ports: [], http: http, keychain: FakeKeychain("go-keyring-base64:" + login)
+        ), http, label: "Session", after: hosts, of: 4)
+    }
+
+    func testAntigravityLanguageServer() async {
+        let service = "https://127.0.0.1:5001/\(AntigravityUsageClient.lsService)"
+        let summary = URL(string: "\(service)/RetrieveUserQuotaSummary")!
+        let http = client([(summary, AntigravityPortFixture.summary)])
+        await verify(
+            AntigravityPortFixture.provider(ports: [5001], http: http), http, label: "Session", after: [summary], of: 2
+        )
+    }
+
     // MARK: - Fixture
 
     private typealias Call = (lines: [MetricLine], sent: [URL])

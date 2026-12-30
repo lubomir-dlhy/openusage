@@ -90,6 +90,7 @@ final class CopilotProvider: ProviderRuntime {
             // (issue #1094), which must survive alongside whatever the org lookup adds.
             var lines = mapped.lines
             if mapped.isOrgManagedSeat {
+                ProviderRefreshContext.showMeters(mapped.lines)
                 lines += await orgBillingLines(token: token.value)
             }
 
