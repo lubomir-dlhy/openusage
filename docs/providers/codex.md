@@ -42,6 +42,10 @@ token's `chatgpt_subscription_active_until` claim isn't used: it is only re-chec
 can lag the real billing period by months. If the account check fails, the tag is left off and the
 failure is logged.
 
+Background refreshes ask for this at most once an hour, so a cancellation or a changed date can take up
+to an hour to show. A manual refresh, a plan change, a passed renewal date, or a different login asks
+right away, and a failed check is tried again on the next refresh.
+
 ## Where credentials come from
 
 Sign in once with the Codex CLI (`codex`); OpenUsage reads the same auth files (`$CODEX_HOME` respected) with a Keychain fallback. The first Keychain read can ask you to grant OpenUsage access; choosing **Always Allow** authorizes the signed app for later background reads. macOS may ask once more after Codex renews its Keychain login. If you choose **Deny**, OpenUsage stops asking until you refresh manually. Tokens refresh automatically and rotate back into the same auth file or Keychain item they came from.
@@ -159,6 +163,8 @@ returns per-surface credit percentages rather than raw token counts, which are n
 with the measured local history.
 
 The "Rate Limit Resets" row shows the on-demand reset-credit count, e.g. `2 available`, with a colored dot for the soonest credit's expiry — blue beyond a week, yellow within a week, red within 48 hours. OpenUsage also makes a best-effort `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` call — the dedicated endpoint that lists each credit's expiry — and surfaces those in a popover when you hover the value: a timeline of each reset, soonest-first — a numbered color dot, the exact expiry time (`Jul 12 at 5:30 PM`), and the countdown to it (`12d 18h`) on the trailing edge. When no credits are available it reads `0 available` and the popover shows `You have no rate limit resets`. If the dedicated call fails, the row falls back to the count embedded in the usage body (`rate_limit_reset_credits.available_count`); since that body carries no per-credit expiries, the popover states the count (`N available`) and notes that expiry times are unavailable rather than implying there are none.
+
+Background refreshes reuse the last expiry list for up to an hour while the count in the usage response stays the same, so gaining or spending a credit updates the row on the next refresh. A manual refresh, claiming a reset, a passed expiry, or a different login asks right away; a failed call is tried again on the next refresh.
 
 ### Using a reset from the popover
 

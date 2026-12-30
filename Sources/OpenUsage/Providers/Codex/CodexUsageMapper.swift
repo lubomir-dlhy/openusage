@@ -319,6 +319,11 @@ enum CodexUsageMapper {
         return (count, availableExpiries(in: source["credits"]))
     }
 
+    /// Reset credits as one answer reports them: the dedicated endpoint's, or the usage body's own count.
+    static func resetCredits(usage: HTTPResponse?, dedicated: HTTPResponse?) -> (count: Int, expiries: [Date])? {
+        readResetCredits(body: usage.flatMap { ProviderParse.jsonObject($0.body) } ?? [:], resetCredits: dedicated)
+    }
+
     /// The dictionary the count and expiry list are read from: the dedicated endpoint's body when it
     /// returned a usable payload (2xx, parseable, carrying a *numeric* `available_count`), otherwise the
     /// usage body's embedded object. The count is validated with `ProviderParse.number` rather than a bare
