@@ -3,6 +3,14 @@
     <channel>
         <title>OpenUsage</title>
         <item>
+            <title>0.7.22</title>
+            <pubDate>Wed, 30 Dec 2026 01:14:56 +0100</pubDate>
+            <sparkle:version>889</sparkle:version>
+            <sparkle:shortVersionString>0.7.22</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/lubomir-dlhy/openusage/releases/download/v0.7.22/OpenUsage-0.7.22.dmg" length="23175963" type="application/octet-stream" sparkle:edSignature="eL17Wbge5ZYaBtzZIqXQc+Ak8h6dtKmDoq3QdPfw+ffIgNlEZJ/hO+BlWCiqe9U7l3lsvrfLW/frC2ui53u9Aw=="/>
+        </item>
+        <item>
             <title>0.7.21</title>
             <pubDate>Tue, 29 Dec 2026 23:18:53 +0100</pubDate>
             <sparkle:version>837</sparkle:version>
