@@ -259,6 +259,7 @@ final class ClaudeProvider: ProviderRuntime {
                 return snapshot
             } catch ClaudeAuthError.credentialsChanged where credentialReloadsRemaining > 0 {
                 AppLog.info(LogTag.auth("claude"), "credential source changed during refresh; reloading current login")
+                ProviderRefreshContext.showMeters([])
                 return await refresh(
                     credentialReloadsRemaining: credentialReloadsRemaining - 1,
                     forceDesktopFallback: forceDesktopFallback,
@@ -461,6 +462,7 @@ final class ClaudeProvider: ProviderRuntime {
         }
 
         var mapped = try ClaudeUsageMapper.mapUsageResponse(response, credentials: working.oauth, now: now())
+        if resetClaimEpoch == claimEpoch { ProviderRefreshContext.showMeters(mapped.lines) }
         if let resetGrants = try await resetGrantsLine(
             credentials: working.oauth, expectedGeneration: expectedGeneration,
             forceDesktopFallback: forceDesktopGeneration

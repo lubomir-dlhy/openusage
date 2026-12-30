@@ -33,6 +33,7 @@ extension CodexProvider {
                 }
             }
             if !changed { break }
+            ProviderRefreshContext.showMeters([])
             AppLog.info(LogTag.auth("codex"), "login changed during usage refresh; discarding the stale result")
         }
         return ProviderSnapshot.error(provider: provider, error: CodexAccountLoginError())

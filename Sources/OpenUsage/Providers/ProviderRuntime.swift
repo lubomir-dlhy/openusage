@@ -2,6 +2,16 @@ import Foundation
 
 enum ProviderRefreshContext {
     @TaskLocal static var isManual = false
+    @TaskLocal static var onMeters: (@MainActor @Sendable ([MetricLine]) -> Void)?
+
+    /// Shows meters the provider already answered with while its optional requests and log scan still
+    /// run. Pass only lines the finished snapshot will carry unchanged; pass none to withdraw them when
+    /// the login they came from turns out to be replaced.
+    @MainActor
+    static func showMeters(_ lines: [MetricLine]) {
+        guard !Task.isCancelled else { return }
+        onMeters?(lines)
+    }
 }
 
 /// One AI provider OpenUsage can track. A conformer reads credentials already on the machine, calls the
