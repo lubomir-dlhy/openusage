@@ -152,6 +152,42 @@ final class ModelPricingTests: XCTestCase {
         XCTAssertEqual(pricing.resolve(model: "gemini-3-pro-preview")?.inputPerMillion, 2)
     }
 
+    func testEquallyLongKeysPreferTheAlphabeticallyFirst() throws {
+        let keys = ["zz/acme-large", "aa/acme-large", "mm/acme-large", "acme-large-x", "acme"]
+        for order in [keys, keys.reversed()] {
+            let index = PricingFuzzyIndex(keys: order)
+            XCTAssertEqual(index.bestKey(for: "acme-large"), "aa/acme-large")
+        }
+    }
+
+    func testFuzzyMatchBoundaries() {
+        let index = PricingFuzzyIndex(keys: ["", "acme-4", "acme-4.5-pro", "vendor/other@2", "modèle-é"])
+        let expected: [(model: String, key: String?)] = [
+            ("host/acme-4", "acme-4"),
+            ("hostacme-4", nil),
+            ("acme-4b", nil),
+            ("hostacme-4/acme-4", "acme-4"),
+            ("acme-4-20250514", "acme-4"),
+            ("acme-4-20250514-v1", "acme-4"),
+            ("acme-4-20250514x", nil),
+            ("acme-4-2025051", nil),
+            ("acme-4.7", nil),
+            ("acme-4-latest", "acme-4"),
+            ("acme-4:7", "acme-4"),
+            ("acme-4@7", "acme-4"),
+            ("acme-4-5-pro", "acme-4.5-pro"),
+            ("acme-4@5@pro", "acme-4.5-pro"),
+            ("other-2", "vendor/other@2"),
+            ("acme", "acme-4.5-pro"),
+            ("modèle", "modèle-é"),
+            ("ACME-4", nil),
+            ("", nil)
+        ]
+        for (model, key) in expected {
+            XCTAssertEqual(index.bestKey(for: model), key, model)
+        }
+    }
+
     func testSecondaryCatalogFillsGaps() throws {
         let pricing = try makePricing(
             primary: ["gpt-5.5": rates(5, 30)],

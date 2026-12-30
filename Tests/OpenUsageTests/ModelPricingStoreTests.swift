@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import OpenUsage
 
@@ -191,6 +192,47 @@ final class ModelPricingStoreTests: XCTestCase {
 
         let pricing = await aged.current()
         XCTAssertEqual(pricing.resolve(model: "fetched-model")?.inputPerMillion, 5, "304 keeps cached data")
+    }
+
+    func testRefreshKeepsThePricingInstanceUntilAPriceOrAliasChanges() async throws {
+        let clock = OSAllocatedUnfairLock(initialState: Date())
+        let feeds = OSAllocatedUnfairLock(initialState: (litellm: Self.litellmFeed, supplement: Self.supplementFeed))
+        let (store, http) = makeStore(
+            handler: { request in
+                let url = request.url.absoluteString
+                guard !url.contains("litellm") else {
+                    return HTTPResponse(statusCode: 200, headers: [:], body: Data(feeds.withLock { $0.litellm }.utf8))
+                }
+                guard url.contains("supplement") else { return Self.respond(to: request) }
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(feeds.withLock { $0.supplement }.utf8))
+            },
+            now: { clock.withLock { $0 } }
+        )
+        func refreshAnHourLater() async -> ModelPricing {
+            clock.withLock { $0 += 2 * 60 * 60 }
+            await store.refreshNow()
+            return await store.current()
+        }
+        let first = await refreshAnHourLater()
+
+        feeds.withLock {
+            $0.litellm = $0.litellm.replacingOccurrences(of: "{\"input_cost", with: "{\"max_tokens\": 1, \"input_cost")
+        }
+        let unrelated = await refreshAnHourLater()
+        XCTAssertEqual(http.requests.count, 6)
+        XCTAssertTrue(unrelated === first, "nothing we price changed")
+
+        feeds.withLock { $0.litellm = $0.litellm.replacingOccurrences(of: "5e-06", with: "6e-06") }
+        let repriced = await refreshAnHourLater()
+        XCTAssertEqual(repriced.resolve(model: "fetched-model")?.inputPerMillion, 6)
+
+        feeds.withLock {
+            $0.supplement = $0.supplement.replacingOccurrences(
+                of: "[]", with: "[{\"pattern\": \"^nick$\", \"canonical\": \"fetched-model\"}]"
+            )
+        }
+        let aliased = await refreshAnHourLater()
+        XCTAssertEqual(aliased.resolve(model: "nick")?.inputPerMillion, 6)
     }
 
     func testFetchFailureKeepsServingCachedData() async throws {

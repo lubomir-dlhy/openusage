@@ -22,6 +22,8 @@ final class ModelPricing: Sendable {
     /// models.dev `api.json` — gap-filler for models LiteLLM misses (e.g. `grok-build-0.1`).
     let secondary: PricingCatalog
 
+    private let primaryFuzzyIndex: PricingFuzzyIndex
+
     /// Resolution walks every catalog entry on a fuzzy miss, so memoize per model name. Shared
     /// across threads; a pricing snapshot is immutable so entries never invalidate.
     private let memo = OSAllocatedUnfairLock<[String: ModelRates?]>(initialState: [:])
@@ -32,6 +34,7 @@ final class ModelPricing: Sendable {
         self.supplement = supplement
         self.primary = primary
         self.secondary = secondary
+        primaryFuzzyIndex = PricingFuzzyIndex(keys: primary.entries.keys)
     }
 
     static let empty = ModelPricing(supplement: PricingSupplement(), primary: PricingCatalog(), secondary: PricingCatalog())
@@ -81,7 +84,8 @@ final class ModelPricing: Sendable {
     }
 
     private func resolveUncached(model: String) -> ModelRates? {
-        if let canonical = supplement.canonicalName(for: model), canonical != model {
+        let canonical = canonicalName(for: model)
+        if canonical != model {
             return lookup(canonical) ?? lookup(model)
         }
         return lookup(model)
@@ -95,9 +99,13 @@ final class ModelPricing: Sendable {
         if let exact = primary.findExact(name) { return exact.rates }
         if let fast = fastVariant(name) { return fast }
         if name.hasSuffix("-fast") { return secondary.findExact(name)?.rates }
-        if let fuzzy = primary.findFuzzy(name) { return fuzzy.rates }
+        if let fuzzy = findPrimaryFuzzy(name) { return fuzzy.rates }
         if let exact = secondary.findExact(name) { return exact.rates }
         return nil
+    }
+
+    private func findPrimaryFuzzy(_ name: String) -> (key: String, rates: ModelRates)? {
+        primaryFuzzyIndex.bestKey(for: name).flatMap(primary.findExact)
     }
 
     /// Prices `<base>-fast` slugs from their base entry when a fast multiplier is known. Returns
@@ -122,7 +130,7 @@ final class ModelPricing: Sendable {
     private func baseEntry(_ base: String) -> (key: String, rates: ModelRates)? {
         if let entry = supplement.pricing[base] { return (base, entry) }
         return primary.findExact(base)
-            ?? primary.findFuzzy(base)
+            ?? findPrimaryFuzzy(base)
             ?? secondary.findExact(base)
     }
 }
