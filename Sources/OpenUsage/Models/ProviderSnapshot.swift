@@ -83,7 +83,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
         Self.error(
             provider: provider,
             message: error.localizedDescription,
-            category: (error as? CategorizedError)?.errorCategory ?? .other
+            category: (error as? CategorizedError)?.errorCategory ?? (error is URLError ? .network : .other)
         )
     }
 

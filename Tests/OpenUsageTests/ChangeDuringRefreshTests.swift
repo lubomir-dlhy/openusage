@@ -129,6 +129,22 @@ final class ChangeDuringRefreshTests: XCTestCase {
         }
     }
 
+    func testAReplacedAccountIsNotRetriedForTheOldAccountsOfflineFailure() async {
+        let old = OfflineRuntime(id: "claude#1", loginSource: "/work")
+        let new = OfflineRuntime(id: "claude#1", loginSource: "/private")
+        let store = WidgetDataStore(
+            registry: WidgetRegistry(providers: [old.provider], descriptors: []), providers: [old],
+            cache: ProviderSnapshotCache(userDefaults: makeDefaults(), storageKey: "snapshots"),
+            defaults: makeDefaults()
+        )
+        await store.refresh(providerID: "claude#1")
+        XCTAssertTrue(store.shouldRetryOnNetworkRecovery)
+
+        store.updateProviders(registry: WidgetRegistry(providers: [new.provider], descriptors: []), providers: [new])
+
+        XCTAssertFalse(store.shouldRetryOnNetworkRecovery)
+    }
+
     func testACardRemovedDuringItsRefreshLeavesNothingBehind() async {
         let runtime = GatedRuntime(id: "removed")
         let store = makeStore([runtime], defaults: makeDefaults())
@@ -332,4 +348,20 @@ private final class GatedRuntime: ProviderRuntime {
 
     func showMeters() { reportMeters?(lines) }
     func finish() { gate?.resume(); gate = nil }
+}
+
+@MainActor
+private final class OfflineRuntime: ProviderRuntime {
+    let provider: Provider
+    let widgetDescriptors: [WidgetDescriptor] = []
+    let loginSource: String?
+
+    init(id: String, loginSource: String?) {
+        provider = Provider(id: id, displayName: id, icon: .providerMark("codex"))
+        self.loginSource = loginSource
+    }
+
+    func refresh() async -> ProviderSnapshot {
+        ProviderSnapshot.error(provider: provider, error: URLError(.notConnectedToInternet))
+    }
 }
