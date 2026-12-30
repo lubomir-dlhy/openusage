@@ -324,6 +324,39 @@ final class AntigravityProviderTests: XCTestCase {
     }
 
     @MainActor
+    func testSilentCloudHostsAreNotAskedAgainThroughTheLegacyChain() async {
+        let routing = RoutingHTTPClient { _ in throw URLError(.timedOut) }
+        let snapshot = await makeCloudCodeProvider(routing: routing).refresh()
+        XCTAssertEqual(routing.requests.map { $0.url.host }, [
+            "daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"
+        ])
+        XCTAssertEqual(snapshot.lines, ProviderSnapshot.error(
+            provider: AntigravityProvider().provider, error: AntigravityError.unavailable
+        ).lines)
+    }
+
+    /// Only silence from every host ends the refresh; any other failure still tries the legacy endpoints.
+    @MainActor
+    func testLegacyChainStillRunsUnlessEveryHostStaysSilent() async {
+        let models = Data(#"{"models":{"p":{"model":"MODEL_P","displayName":"Gemini 3.1 Pro (High)","quotaInfo":{"remainingFraction":0.4}}}}"#.utf8)
+        for production in [500, 404, nil] {
+            for daily in [URLError.Code.timedOut, .networkConnectionLost] {
+                if production == nil, daily == .timedOut { continue }
+                let routing = RoutingHTTPClient { request in
+                    if request.url.path.hasSuffix("fetchAvailableModels") {
+                        return HTTPResponse(statusCode: 200, headers: [:], body: models)
+                    }
+                    guard request.url.host == "cloudcode-pa.googleapis.com" else { throw URLError(daily) }
+                    guard let production else { throw URLError(.timedOut) }
+                    return HTTPResponse(statusCode: production, headers: [:], body: Data())
+                }
+                let snapshot = await makeCloudCodeProvider(routing: routing).refresh()
+                XCTAssertNotNil(snapshot.line(label: "Session"), "daily \(daily), production \(String(describing: production))")
+            }
+        }
+    }
+
+    @MainActor
     func testRefreshUsesCloudCodeWhenNoLanguageServer() async {
         let modelsJSON = """
         {"models":{

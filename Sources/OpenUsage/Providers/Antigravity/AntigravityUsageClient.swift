@@ -13,6 +13,8 @@ enum CloudCodeAllHostsOutcome: Sendable {
     case ok([Data])
     case authFailed
     case unavailable
+    /// Every host stayed silent for the whole request timeout.
+    case timedOut
 }
 
 /// Result of a Google OAuth token refresh, split so a dead refresh token reads as expired auth while a
@@ -126,7 +128,7 @@ struct AntigravityUsageClient: Sendable {
     /// need both. Stops
     /// after the first base when its 2xx body is one `isComplete` accepts: callers merge first-wins, so
     /// a later answer couldn't change the result. Any 2xx wins; otherwise a 401/403 on any base is
-    /// `.authFailed`, and anything else `.unavailable`.
+    /// `.authFailed`, silence from all of them `.timedOut`, and anything else `.unavailable`.
     func cloudCodeAllHosts(
         path: String,
         token: String,
@@ -136,17 +138,24 @@ struct AntigravityUsageClient: Sendable {
     ) async -> CloudCodeAllHostsOutcome {
         let payload = (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)
         var responses: [HTTPResponse] = []
+        var timeouts = 0
         for (index, base) in Self.quotaSummaryURLs.enumerated() {
             guard let url = URL(string: base + path) else { continue }
             let request = Self.cloudCodeRequest(url: url, token: token, userAgent: userAgent, payload: payload)
-            guard let response = try? await http.send(request) else { continue }
+            let response: HTTPResponse
+            do {
+                response = try await http.send(request)
+            } catch {
+                if (error as? URLError)?.code == .timedOut { timeouts += 1 }
+                continue
+            }
             responses.append(response)
             if index == 0, (200..<300).contains(response.statusCode), isComplete(response.body) { break }
         }
         let bodies = responses.filter { (200..<300).contains($0.statusCode) }.map(\.body)
         if !bodies.isEmpty { return .ok(bodies) }
         if responses.contains(where: { $0.statusCode == 401 || $0.statusCode == 403 }) { return .authFailed }
-        return .unavailable
+        return timeouts == Self.quotaSummaryURLs.count ? .timedOut : .unavailable
     }
 
     private static func cloudCodeRequest(url: URL, token: String, userAgent: String, payload: Data) -> HTTPRequest {

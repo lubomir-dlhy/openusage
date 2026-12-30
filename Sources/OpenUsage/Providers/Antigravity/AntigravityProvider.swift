@@ -388,6 +388,10 @@ final class AntigravityProvider: ProviderRuntime {
             // 2xx but not a summary payload — the parser warned; fall to the legacy chain.
         case .unavailable:
             break
+        case .timedOut:
+            // The legacy chain asks the same silent hosts up to six more times.
+            AppLog.warn(LogTag.plugin("antigravity"), "Cloud Code did not answer on any host; skipping the legacy quota requests")
+            return .unavailable
         }
 
         // Legacy: fetchAvailableModels — the full Antigravity model set (Gemini + Claude + GPT-OSS).
