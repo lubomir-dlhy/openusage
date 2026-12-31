@@ -50,8 +50,9 @@ are cached by path, size, and modification time in a versioned Application Suppo
 provider/home identity. Provider instances reading the same home share one scanner actor, which avoids
 duplicate parsing across cards; the disk store provides the reuse across process launches. Scans drop
 source-file records as their modification dates leave the requested history window, while aggregation and
-pricing still run on every refresh from the cached events. Files are read in small bounded batches;
-unusually large individual records are skipped and logged so media-heavy or malformed histories cannot
+pricing still run on every refresh from the cached events. The reader releases temporary buffers after each read
+and temporary parser objects after each batch. Parsed events stay available for the scan.
+Unusually large individual records are skipped and logged so media-heavy or malformed histories cannot
 exhaust memory.
 
 ## Local subprocesses

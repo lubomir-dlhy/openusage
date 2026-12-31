@@ -45,7 +45,8 @@ enum JSONLStreamingReader {
         func flushBatch() throws -> Bool {
             guard !batch.isEmpty else { return true }
             try Task.checkCancellation()
-            guard let parsed = parse(batch, &state) else { return false }
+            // The scanner's outer pool spans the file. Drain Foundation temporaries per batch.
+            guard let parsed = autoreleasepool(invoking: { parse(batch, &state) }) else { return false }
             items.append(contentsOf: parsed)
             batch.removeAll(keepingCapacity: batch.count <= readChunkBytes)
             return true
@@ -76,7 +77,7 @@ enum JSONLStreamingReader {
             try Task.checkCancellation()
             let readCount = upTo.map { min(readChunkBytes, max(0, $0 - streamOffset)) } ?? readChunkBytes
             guard readCount > 0,
-                  let chunk = try handle.read(upToCount: readCount),
+                  let chunk = try autoreleasepool(invoking: { try handle.read(upToCount: readCount) }),
                   !chunk.isEmpty
             else { break }
             readAnyBytes = true
