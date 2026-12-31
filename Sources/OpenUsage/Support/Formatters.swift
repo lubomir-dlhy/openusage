@@ -3,13 +3,26 @@ import Foundation
 /// Shared display formatters for live usage data: the mode-aware deadline/reset phrasing
 /// (`deadlineLabel`, `resetRelativeLabel`, `resetAbsoluteLabel`), compact durations, and USD currency.
 enum Formatters {
-    static func currency(_ amount: Double, fractionDigits: Int = 2) -> String {
+    // Configure once and never mutate after publication so concurrent callers can share them.
+    private static let usdWithCents = makeUSDFormatter(fractionDigits: 2)
+    private static let usdWholeDollars = makeUSDFormatter(fractionDigits: 0)
+
+    private static func makeUSDFormatter(fractionDigits: Int) -> NumberFormatter {
         let f = NumberFormatter()
         f.numberStyle = .currency
         f.currencyCode = "USD"
         f.locale = Locale(identifier: "en_US")
         f.maximumFractionDigits = fractionDigits
         f.minimumFractionDigits = fractionDigits
+        return f
+    }
+
+    static func currency(_ amount: Double, fractionDigits: Int = 2) -> String {
+        let f = switch fractionDigits {
+        case 2: usdWithCents
+        case 0: usdWholeDollars
+        default: makeUSDFormatter(fractionDigits: fractionDigits)
+        }
         // The fallback must also respect the requested precision: a raw "$\(amount)" would leak the
         // double's full decimals (e.g. "$180.168"), which is exactly the rounding glitch we're fixing.
         return f.string(from: amount as NSNumber) ?? "$\(String(format: "%.\(fractionDigits)f", amount))"
