@@ -5,6 +5,20 @@ import XCTest
 /// (abbreviated but money keeps cents), `.full` the exact tooltip/headline form. These cases pin the
 /// behavior the old `WidgetData.format`, `MenuBarContent.compactValue`, and `formatTokens` each had.
 final class MetricFormatterTests: XCTestCase {
+    func testConcurrentCurrencyCallsKeepTheirPrecision() {
+        let cases: [(Double, Int, String)] = [
+            (1234.567, 2, "$1,234.57"),
+            (1234.567, 0, "$1,235"),
+            (-42.125, 3, "-$42.125"),
+            (0, 2, "$0.00"),
+            (0, 0, "$0"),
+        ]
+        DispatchQueue.concurrentPerform(iterations: 500) { index in
+            let (amount, digits, expected) = cases[index % cases.count]
+            XCTAssertEqual(Formatters.currency(amount, fractionDigits: digits), expected)
+        }
+    }
+
     func testDollarsAbbreviateAboveAThousandPerStyle() {
         // Tray: whole dollars under $1k (decimals round away), abbreviated above.
         XCTAssertEqual(MetricFormatter.number(42, kind: .dollars, style: .tray), "$42")
