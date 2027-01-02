@@ -13,6 +13,57 @@ final class UsageReaderLoginShellTests: XCTestCase {
         "/work/pi/auth.json": Fixtures.piAuth([("openai-codex-2", "ACCT-B", "bob@test")]),
     ])
 
+    func testCachedLimitsIgnoreDamagedHistoryAndRefreshAnUnstampedCard() async throws {
+        let defaults = makeScratchDefaults()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let oldSink = AppLog.sink
+        defer {
+            AppLog.sink = oldSink
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let cache = ProviderSnapshotCache(userDefaults: defaults, historyDirectory: directory)
+        let snapshot = ProviderSnapshot(
+            providerID: "codex", displayName: "Codex",
+            lines: [.progress(label: "Weekly", used: 77, limit: 100, format: .percent)],
+            usageHistory: ProviderUsageHistory(
+                series: DailyUsageSeries(daily: [DailyUsageEntry(date: "2026-05-01", totalTokens: 1)])
+            )
+        )
+        cache.store(snapshot, producedByIdentityKey: "account")
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
+        let log = LogFile(directory: directory, fileName: "probe.log")
+        AppLog.sink = log
+        log.open()
+        ShellEnvironmentSnapshotStore(defaults: defaults).save(.init(values: [:], capturedAt: Date()))
+        let runner = CountingShell(environment: [:])
+        var refreshes = 0
+        let provider = StubProvider(id: "codex", refreshedAt: Date()) { refreshes += 1 }
+        let reader = UsageReader(
+            userDefaults: defaults, historyDirectory: directory, shellEnvironment: LoginShellEnvironment(runner: runner),
+            assemble: { _, _ in ProviderAccountAssembly(identityKeysByCard: ["codex": "account"]) },
+            makeProviders: { _ in [provider] }
+        )
+
+        let expected = try await reader.read()
+        let used = "providers.codex.resources.weekly.used"
+        XCTAssertEqual(try json(expected).value(forKeyPath: used) as? Int, 77)
+        try Data("{".utf8).write(to: file)
+        let damaged = try await reader.read()
+        try FileManager.default.removeItem(at: file)
+        let missing = try await reader.read()
+        XCTAssertEqual(try json(expected), try json(damaged))
+        XCTAssertEqual(try json(expected), try json(missing))
+        XCTAssertFalse(try String(contentsOf: log.fileURL, encoding: .utf8).contains("cached history unreadable"))
+        XCTAssertEqual(refreshes, 0)
+        XCTAssertEqual(runner.runs, 0)
+
+        cache.store(snapshot)
+        let refreshed = try await reader.read()
+        XCTAssertEqual(try json(refreshed).value(forKeyPath: used) as? Int, 20)
+        XCTAssertEqual(refreshes, 1)
+        XCTAssertEqual(runner.runs, 1)
+    }
+
     func testFreshCacheWithASavedSnapshotNeverRunsTheShell() async throws {
         let harness = Harness(files: files, defaults: makeScratchDefaults(), shell: ["PI_CODING_AGENT_DIR": "/work/pi"])
         try await harness.fillCache()
@@ -262,3 +313,83 @@ private final class RecordingEnvironment: EnvironmentReading {
         return nil
     }
 }
+
+#if CLI_CACHE_BENCHMARK
+// swift test -Xswiftc -DCLI_CACHE_BENCHMARK --filter testCachedLimitsBenchmark
+// Prints cards, case, cache probe ms and UsageReader.read ms (median of 15 after 3 warm-ups).
+// Account assembly, providers and shell are synthetic. Excludes process startup.
+extension UsageReaderLoginShellTests {
+    func testCachedLimitsBenchmark() async throws {
+        for (count, models) in [(1, 1), (4, 4), (32, 24)] {
+            let defaults = makeScratchDefaults()
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let old = AppLog.sink
+            AppLog.sink = LogFile(directory: dir, fileName: "bench.log")
+            defer { AppLog.sink = old }
+            let ids = (0..<count).map { "card\($0)" }
+            let keys = Dictionary(uniqueKeysWithValues: ids.map { ($0, "account-\($0)") })
+            let days = (1...31).map { String(format: "2026-05-%02d", $0) }
+            let lines = (0..<8).map {
+                MetricLine.progress(label: $0 == 0 ? "Weekly" : "Other\($0)", used: 20, limit: 100, format: .percent)
+            }
+            let providers = ids.map { StubProvider(id: $0, refreshedAt: Date()) {} }
+            ShellEnvironmentSnapshotStore(defaults: defaults).save(.init(values: [:], capturedAt: Date()))
+            func cache() -> ProviderSnapshotCache {
+                ProviderSnapshotCache(userDefaults: defaults, historyDirectory: dir, allowsPersistedFreshness: true)
+            }
+            let writer = cache()
+            for id in ids {
+                let entries = (0..<models).map { ModelUsageEntry(model: "\(id)-model-\($0)", totalTokens: 12345, costUSD: 0.1) }
+                let history = ProviderUsageHistory(
+                    series: DailyUsageSeries(daily: days.map { DailyUsageEntry(date: $0, totalTokens: 12345, costUSD: 0.1) }),
+                    modelUsage: ModelUsageSeries(daily: days.map { DailyModelUsageEntry(date: $0, models: entries) })
+                )
+                writer.store(ProviderSnapshot(providerID: id, displayName: id, lines: lines, usageHistory: history),
+                             producedByIdentityKey: keys[id], persist: false)
+            }
+            writer.persistPending()
+            let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            XCTAssertEqual(files.count, count)
+            let firstFile = try XCTUnwrap(files.first)
+            let key = "openusage.providerSnapshots.v10"
+            for mode in ["fresh", "stale", "corrupt", "missing"] {
+                if mode == "corrupt" { try Data("{".utf8).write(to: firstFile) }
+                if mode == "missing" { try FileManager.default.removeItem(at: firstFile) }
+                if mode == "stale" {
+                    var item = try XCTUnwrap(writer.snapshot(providerID: ids[0]))
+                    item.refreshedAt = Date().addingTimeInterval(-600)
+                    writer.store(item, producedByIdentityKey: keys[ids[0]])
+                }
+                let blob = try XCTUnwrap(defaults.data(forKey: key))
+                var stage = [Double](), read = [Double]()
+                for _ in 0..<18 {
+                    let runner = CountingShell(environment: [:])
+                    let reader = UsageReader(userDefaults: defaults, historyDirectory: dir,
+                        shellEnvironment: LoginShellEnvironment(runner: runner),
+                        assemble: { _, _ in ProviderAccountAssembly(identityKeysByCard: keys) }, makeProviders: { _ in providers })
+                    let start = CFAbsoluteTimeGetCurrent()
+                    let c = cache()
+                    let loaded = c.freshLimitsSnapshots(providerIDs: ids, identityKeys: keys, cacheOnly: true)
+                    stage.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+                    XCTAssertEqual(loaded?.count, mode == "stale" ? nil : count)
+                    let begin = CFAbsoluteTimeGetCurrent()
+                    let result = try await reader.read()
+                    read.append((CFAbsoluteTimeGetCurrent() - begin) * 1000)
+                    XCTAssertEqual(try providerIDs(result).count, count)
+                    XCTAssertEqual(runner.runs, mode == "stale" ? 1 : 0)
+                    XCTAssertEqual(result.warnings, [])
+                    // Each stale read refreshes one card. Restore the original blob for the next sample.
+                    if mode == "stale" { defaults.set(blob, forKey: key) }
+                }
+                print("BENCH", count, mode, stage.dropFirst(3).sorted()[7], read.dropFirst(3).sorted()[7])
+                if mode == "stale" {
+                    var item = try XCTUnwrap(writer.loadSnapshots(providerIDs: ids)[ids[0]])
+                    item.refreshedAt = Date()
+                    writer.store(item, producedByIdentityKey: keys[ids[0]])
+                }
+            }
+        }
+    }
+}
+#endif

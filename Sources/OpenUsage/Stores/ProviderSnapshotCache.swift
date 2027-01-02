@@ -17,7 +17,7 @@ struct ProviderSnapshotCache {
     /// In-memory mirror of the persisted blob. Reads (`snapshot`, `loadSnapshots`, and the read inside
     /// `store`) hit this instead of re-decoding the whole all-providers JSON from `UserDefaults` on
     /// every call — a refresh pass otherwise paid O(N) full decodes (plus O(N) encodes) per pass on the
-    /// MainActor. The blob is decoded at most once per cache instance (first access); writes update the
+    /// MainActor. Full loads decode once per cache instance (first access); writes update the
     /// mirror and persist through. Lock-backed so the value-type cache memoizes across calls and stays
     /// safe to share.
     private let memo = OSAllocatedUnfairLock<Payload?>(initialState: nil)
@@ -112,8 +112,11 @@ struct ProviderSnapshotCache {
     }
 
     func snapshot(providerID: String) -> ProviderSnapshot? {
-        let snapshot = loadPayload().snapshots[providerID]
-        guard let snapshot else { return nil }
+        freshSnapshot(providerID: providerID, in: loadPayload())
+    }
+
+    private func freshSnapshot(providerID: String, in payload: Payload) -> ProviderSnapshot? {
+        guard let snapshot = payload.snapshots[providerID] else { return nil }
         // Freshness has two requirements, and disk age alone is not enough: the snapshot must have been
         // written *this session* AND still be within TTL. A snapshot served from a previous session's
         // persisted blob is shown for instant paint but never gates a refresh, so every launch refetches
@@ -190,17 +193,39 @@ struct ProviderSnapshotCache {
     /// unverifiable entry keeps painting exactly as it did before account stamps existed.
     func hasStaleAccountStamp(providerID: String, currentIdentityKey: String?) -> Bool {
         guard let currentIdentityKey else { return false }
-        let payload = loadPayload()
+        return hasStaleAccountStamp(providerID: providerID, currentIdentityKey: currentIdentityKey, in: loadPayload())
+    }
+
+    private func hasStaleAccountStamp(providerID: String, currentIdentityKey: String, in payload: Payload) -> Bool {
         guard payload.snapshots[providerID] != nil else { return false }
         return payload.producedByIdentityKeys[providerID] != currentIdentityKey
     }
 
-    private func loadPayload() -> Payload {
+    /// The CLI needs a fresh, attributable snapshot for every requested card or it must refresh.
+    /// Its read-only probe never opens daily history files. Keep that partial payload out of the
+    /// write-through mirror so a later store cannot discard another card's history.
+    func freshLimitsSnapshots(
+        providerIDs: [String], identityKeys: [String: String], cacheOnly: Bool
+    ) -> [String: ProviderSnapshot]? {
+        let payload = loadPayload(includingHistory: !cacheOnly)
+        var snapshots: [String: ProviderSnapshot] = [:]
+        for id in providerIDs {
+            if let key = identityKeys[id], hasStaleAccountStamp(providerID: id, currentIdentityKey: key, in: payload) {
+                return nil
+            }
+            guard let snapshot = freshSnapshot(providerID: id, in: payload) else { return nil }
+            snapshots[id] = snapshot
+        }
+        return snapshots
+    }
+
+    private func loadPayload(includingHistory: Bool = true) -> Payload {
         if let mirror = memo.withLock({ $0 }) { return mirror }
+        guard includingHistory else { return decodeStoredPayload() }
         // First access only: decode the persisted blob once, then mirror it. (Decoding outside the
         // lock keeps `self` out of the `@Sendable` closure; cache access is MainActor-serialized in
         // production, so the worst a race could do is decode twice into the same value — harmless.)
-        let loaded = decodeStoredPayload()
+        let loaded = loadingHistory(decodeStoredPayload())
         memo.withLock { $0 = loaded }
         return loaded
     }
@@ -210,12 +235,12 @@ struct ProviderSnapshotCache {
         // silently. Data present but undecodable is a real problem (post-upgrade schema drift, a
         // half-written blob, a manual `defaults` edit): fail loudly, then recover to empty. A silent
         // drop here empties ALL providers' caches at once and feeds the refresh storm. Mirrors the
-        // loud `save` path above. Runs at most once per cache instance (then memoized).
+        // loud `save` path above. Only full reads populate the mirror.
         guard let data = userDefaults.data(forKey: storageKey) else {
             return Payload(snapshots: [:], producedByIdentityKeys: [:])
         }
         do {
-            return loadingHistory(try decoder.decode(Payload.self, from: data))
+            return try decoder.decode(Payload.self, from: data)
         } catch {
             AppLog.warn(.cache, "cache decode failed, dropping stored snapshots: \(error.localizedDescription)")
             return Payload(snapshots: [:], producedByIdentityKeys: [:])

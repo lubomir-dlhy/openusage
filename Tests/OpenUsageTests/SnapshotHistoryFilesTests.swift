@@ -22,6 +22,29 @@ final class SnapshotHistoryFilesTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testLimitsProbeSkipsFilesWithoutPoisoningLaterWrites() throws {
+        let stored = snapshot("codex")
+        makeCache().store(stored, producedByIdentityKey: "account")
+        let cache = ProviderSnapshotCache(
+            userDefaults: defaults, historyDirectory: directory, allowsPersistedFreshness: true, now: { self.start }
+        )
+        func probe(_ key: String?) -> ProviderSnapshot? {
+            cache.freshLimitsSnapshots(
+                providerIDs: ["codex"], identityKeys: key.map { ["codex": $0] } ?? [:], cacheOnly: true
+            )?["codex"]
+        }
+
+        XCTAssertNil(probe("another-account"))
+        let hit = try XCTUnwrap(probe("account"))
+        XCTAssertNil(hit.usageHistory)
+        XCTAssertEqual(hit.lines, stored.lines)
+        XCTAssertEqual(probe(nil), hit)
+
+        cache.store(snapshot("claude"))
+        XCTAssertEqual(relaunched().loadSnapshots(providerIDs: ["codex"])["codex"], stored)
+        XCTAssertEqual(relaunched().producedByIdentityKey(providerID: "codex"), "account")
+    }
+
     func testOnlyAChangedHistoryIsWrittenAgain() throws {
         let cache = makeCache()
         let ids = ["claude", "codex", "cursor"]
