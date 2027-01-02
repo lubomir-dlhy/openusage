@@ -81,4 +81,5 @@ line is `opencode-next.db` — so all channels are unioned). Both `opencode-go` 
 count. OpenCode 1 logs to the `message` table and OpenCode 2 to `session_message`; both are read, and
 completed context compactions count too. OpenCode 2 copies old messages into the new table under the
 same ID, so each message is counted once. Read-only. A database that hasn't changed since the last
-refresh isn't read again.
+refresh isn't read again. When all databases are unchanged and the local calendar and date window
+stay the same, OpenUsage also reuses the hosted daily totals.

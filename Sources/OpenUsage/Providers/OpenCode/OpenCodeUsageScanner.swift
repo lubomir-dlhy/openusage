@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The result of a local OpenCode scan: the combined-hosted daily series for the spend tiles + trend.
 struct OpenCodeUsageScan: Sendable {
@@ -21,6 +22,15 @@ struct OpenCodeUsageScanner: Sendable {
     var databasePaths: @Sendable () throws -> [String]
     private let readFailureReporter: UsageLogReadFailureReporter
     private let rowCache = OpenCodeRowCache<Row>()
+
+    private struct TotalsKey: Equatable, Sendable {
+        let since: Date
+        let calendar: Calendar
+        // Order decides which copy of a migrated message wins.
+        let revisions: [UUID]
+    }
+
+    private let lastTotals = OSAllocatedUnfairLock<(key: TotalsKey, scan: OpenCodeUsageScan)?>(initialState: nil)
 
     init(
         sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
@@ -69,21 +79,23 @@ struct OpenCodeUsageScanner: Sendable {
         // later the same day, so morning rows on the oldest day never leave SQLite.
         let tileSince = JSONLScanning.sinceDate(daysBack: daysBack, now: now)
         let cutoffMs = Int(tileSince.timeIntervalSince1970 * 1000)
-        var rows: [Row] = []
+        var revisions: [UUID] = []
+        var batches: [[Row]] = []
         var checked: Set<String> = []
         var failures: [String: String] = [:]
 
         for path in paths {
             do {
                 // A database with no message tables has no usage to read and does not vote on failure.
-                let databaseRows = try rowCache.rows(path: path, query: "\(cutoffMs)") {
+                let snapshot = try rowCache.snapshot(path: path, query: "\(cutoffMs)") {
                     guard let tables = try OpenCodeCodexUsageScanner.messageTables(in: path, sqlite: sqlite) else { return nil }
                     return try sqlite.queryValue(path: path, sql: Self.dataSQL(cutoffMs: cutoffMs, tables: tables))
                         .map(Self.parseRows) ?? []
                 }
-                guard let databaseRows else { continue }
+                revisions.append(snapshot.revision)
+                guard let databaseRows = snapshot.rows else { continue }
                 checked.insert(path)
-                rows.append(contentsOf: databaseRows)
+                batches.append(databaseRows)
             } catch {
                 checked.insert(path)
                 failures[path] = error.localizedDescription
@@ -99,20 +111,29 @@ struct OpenCodeUsageScanner: Sendable {
             throw OpenCodeUsageError.databaseUnreadable
         }
 
+        let key = TotalsKey(since: tileSince, calendar: .current, revisions: revisions)
+        if failures.isEmpty, let cached = lastTotals.withLock({ $0 }), cached.key == key {
+            return cached.scan
+        }
+
         var accumulator = DailyUsageAccumulator()
         // OpenCode 2 copies legacy `message` rows into `session_message` under their original IDs and
         // keeps both tables, so the union can hold two copies of one message.
         var seenIDs: Set<String> = []
-        for row in rows {
+        for row in batches.joined() {
             if let id = row.id, !seenIDs.insert(id).inserted { continue }
             let date = Date(timeIntervalSince1970: row.ms / 1000)
             guard date >= tileSince else { continue }
             accumulator.add(
-                day: DailyUsageAccumulator.dayKey(from: date),
+                day: DailyUsageAccumulator.dayKey(from: date, calendar: key.calendar),
                 tokens: row.tokens, cost: row.cost, model: row.model
             )
         }
-        return OpenCodeUsageScan(logScan: accumulator.build())
+        let scan = OpenCodeUsageScan(logScan: accumulator.build())
+        if failures.isEmpty {
+            lastTotals.withLock { $0 = (key, scan) }
+        }
+        return scan
     }
 
     /// Cheap local probe for `hasLocalCredentials()`: does any tracked database hold at least one hosted

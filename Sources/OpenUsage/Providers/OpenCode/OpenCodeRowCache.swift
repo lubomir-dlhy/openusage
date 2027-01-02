@@ -4,25 +4,35 @@ import os
 
 /// One scanner's parsed rows per database, reused while neither the database nor its WAL has changed.
 final class OpenCodeRowCache<Row: Sendable>: Sendable {
+    struct Snapshot: Sendable {
+        // Every read gets a new identity, including reads that cannot be stamped and reused.
+        let revision = UUID()
+        let rows: [Row]?
+    }
+
     private struct Entry: Sendable {
         var files: [FileStamp?]
         var query: String
-        var rows: [Row]?
+        var snapshot: Snapshot
     }
 
     private let entries = OSAllocatedUnfairLock<[String: Entry]>(initialState: [:])
 
     /// `query` identifies everything besides the file that selects rows (window, credential bound).
     func rows(path: String, query: String, read: () throws -> [Row]?) throws -> [Row]? {
+        try snapshot(path: path, query: query, read: read).rows
+    }
+
+    func snapshot(path: String, query: String, read: () throws -> [Row]?) throws -> Snapshot {
         // Stamped before the read, so a write landing during it causes one extra read, never a stale hit.
         let files = Self.stamps(path: path)
         if let files, let entry = entries.withLock({ $0[path] }), entry.files == files, entry.query == query {
-            return entry.rows
+            return entry.snapshot
         }
-        let rows = try read()
-        let entry = files.map { Entry(files: $0, query: query, rows: rows) }
+        let snapshot = Snapshot(rows: try read())
+        let entry = files.map { Entry(files: $0, query: query, snapshot: snapshot) }
         entries.withLock { $0[path] = entry }
-        return rows
+        return snapshot
     }
 
     /// Nil when the database can't be examined; its rows are then never reused.
